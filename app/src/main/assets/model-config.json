@@ -1,0 +1,20 @@
+{
+  "version": "v5-distill-whole-dialogue-w4a32-8k",
+  "backbone": "hfl/rbt6",
+  "max_length": 384,
+  "hidden_size": 768,
+  "fusion_dim": 512,
+  "struct_feat_dim": 6,
+  "tier_centers": [
+    18.0,
+    37.0,
+    52.0,
+    68.5,
+    87.0
+  ],
+  "blend_alpha": 0.85,
+  "closing_threshold": 0.45,
+  "sarcasm_threshold": 0.35,
+  "single_forward_dialogue": true,
+  "vocab_size": 7947
+}

@@ -1,0 +1,830 @@
+package app.zhiwei.chatreview.feature.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import app.zhiwei.chatreview.BuildConfig
+import app.zhiwei.chatreview.core.model.ArchivePromptMode
+import app.zhiwei.chatreview.core.model.ModelAssetStatus
+import app.zhiwei.chatreview.core.model.StorageMode
+import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
+import app.zhiwei.chatreview.core.storage.UserSettings
+import app.zhiwei.chatreview.ui.components.PaperCard
+import app.zhiwei.chatreview.ui.components.ZhiweiTopBar
+import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
+import java.util.Locale
+
+@Composable
+fun SettingsScreen(
+    settings: UserSettings,
+    modelStatus: ModelAssetStatus?,
+    diagnosticOutput: String?,
+    isRunningDiagnostic: Boolean,
+    showUpdateDialog: Boolean,
+    updateState: AppUpdateUiState,
+    onBack: () -> Unit,
+    onChangeArchivePromptMode: (ArchivePromptMode) -> Unit,
+    onChangeStorageMode: (mode: StorageMode, purgeExistingTexts: Boolean) -> Unit,
+    onRequestExportJson: (includeDialogueText: Boolean) -> Unit,
+    onRequestExportCsv: (includeDialogueText: Boolean) -> Unit,
+    onWipeAllData: () -> Unit,
+    onRunOnDeviceDiagnostics: () -> Unit,
+    onOpenRepoUrl: () -> Unit,
+    onCheckForUpdate: () -> Unit,
+    onRetryCheckForUpdate: () -> Unit,
+    onStartUpdateDownload: (ReleaseUpdateInfo) -> Unit,
+    onCancelUpdateDownload: () -> Unit,
+    onInstallUpdateApk: () -> Unit,
+    onDismissUpdateDialog: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showArchiveModeDialog by remember { mutableStateOf(false) }
+    var showStorageModeDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var showWipeConfirmDialog by remember { mutableStateOf(false) }
+    var showDisclaimerDialog by remember { mutableStateOf(false) }
+    var showDiagnosticsDialog by remember { mutableStateOf(false) }
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = ZhiweiPalette.PaperSurface,
+        topBar = {
+            ZhiweiTopBar(
+                title = "设置与隐私",
+                onBack = onBack,
+                trailing = {
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ZhiweiPalette.StoneMuted,
+                        modifier = Modifier.padding(end = 14.dp),
+                    )
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Pure offline zero-internet hero banner
+            PaperCard(
+                containerColor = ZhiweiPalette.CeladonContainer.copy(alpha = 0.72f),
+                borderColor = ZhiweiPalette.SagePrimary.copy(alpha = 0.35f),
+                cornerRadius = 16.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ZhiweiPalette.SagePrimary),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("✓", style = MaterialTheme.typography.titleLarge, color = ZhiweiPalette.OnSagePrimary)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "本机离线推理 · 聊天内容永不上云",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = ZhiweiPalette.OnCeladonContainer,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "推理、OCR 与加密档案全部在手机本地运行，绝不上传聊天记录与微信截图；仅在手动检查更新时连接网络。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ZhiweiPalette.OnCeladonContainer.copy(alpha = 0.85f),
+                        )
+                    }
+                }
+            }
+
+            // Section 1: Local archive & data control
+            SectionLabel("本机档案与数据控制")
+            PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 16.dp) {
+                SettingRow(
+                    title = "归档方式",
+                    subtitle = "默认不自动写入，按需在结果页点击归档",
+                    trailingText = settings.archivePromptMode.shortLabel,
+                    onClick = { showArchiveModeDialog = true },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                SettingRow(
+                    title = "档案保存内容",
+                    subtitle = "SQLCipher AES-256 整库加密 · 可选开启加密对话文本",
+                    trailingText = settings.storageMode.shortLabel,
+                    onClick = { showStorageModeDialog = true },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                SettingRow(
+                    title = "结构化备份导出",
+                    subtitle = "经系统文件选择器导出明文 JSON / CSV",
+                    trailingText = "导出 ›",
+                    onClick = { showExportDialog = true },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                SettingRow(
+                    title = "一键清空全部档案与记录",
+                    subtitle = "二次确认后物理清库、擦除空闲页并重置本地密钥",
+                    trailingText = "清空",
+                    isDestructive = true,
+                    onClick = { showWipeConfirmDialog = true },
+                )
+            }
+
+            // Section 2: On-device bundled models
+            SectionLabel("端侧内置模型（无需下载）")
+            PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 16.dp) {
+                val modelMb = modelStatus?.let {
+                    String.format(Locale.US, "%.1f MB", it.modelSizeBytes / 1048576.0)
+                } ?: "28.3 MB"
+                val modelSub = if (modelStatus?.isReady == true) {
+                    "$modelMb · ${modelStatus.vocabSize} 词表 · arm64-v8a · SHA-256 ${modelStatus.sha256Prefix}"
+                } else {
+                    modelStatus?.errorMessage ?: "正在校验内置 W4A32 模型…"
+                }
+                ModelStatusRow(
+                    title = "好感度分析模型 · v5 W4A32",
+                    subtitle = modelSub,
+                    badge = if (modelStatus?.isReady == true) "已内置" else "加载中",
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                ModelStatusRow(
+                    title = "中文截图 OCR 引擎",
+                    subtitle = "PP-OCRv6 tiny 离线识别（ONNX） · 临时图离页即删",
+                    badge = "已内置",
+                )
+            }
+
+            // Section 3: Boundary & About (Repo link, manual update check, diagnostics)
+            SectionLabel("边界与关于")
+            PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 16.dp) {
+                SettingRow(
+                    title = "分析边界与免责声明",
+                    subtitle = "仅评估对话表现信号，不替代现实沟通与关系判断",
+                    trailingText = "查看 ›",
+                    onClick = { showDisclaimerDialog = true },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                SettingRow(
+                    title = "项目仓库",
+                    subtitle = "${UpdateLinks.REPO_DISPLAY} · 点击手动调用系统浏览器打开",
+                    trailingText = "打开 ›",
+                    onClick = onOpenRepoUrl,
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                val updateTrailing = when (updateState) {
+                    is AppUpdateUiState.Checking -> "检查中…"
+                    is AppUpdateUiState.Downloading -> {
+                        val pct = updateState.progressFraction?.let { "${(it * 100).toInt()}%" } ?: "下载中…"
+                        pct
+                    }
+                    is AppUpdateUiState.UpdateAvailable -> "有新版 ›"
+                    is AppUpdateUiState.ReadyToInstall,
+                    is AppUpdateUiState.NeedInstallPermission,
+                    -> "待安装 ›"
+                    else -> "检查 ›"
+                }
+                SettingRow(
+                    title = "检查更新",
+                    subtitle = "默认不自动检查 · 点击在应用内检查并通过加速站（${UpdateLinks.MIRROR_HOST}）下载安装",
+                    trailingText = updateTrailing,
+                    onClick = onCheckForUpdate,
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                SettingRow(
+                    title = "关于知微与端侧诊断",
+                    subtitle = "ONNX Runtime · PP-OCRv6 tiny · SQLCipher · 聊天不上云 · ${BuildConfig.APPLICATION_ID}",
+                    trailingText = "端侧诊断 ›",
+                    onClick = { showDiagnosticsDialog = true },
+                )
+            }
+            Text(
+                text = "联网边界明示：本应用绝不上传聊天记录、分析结果或截图原图，也不在后台自动联网；网络权限仅用于你手动点击「检查更新」时查询新版并通过加速站（${UpdateLinks.MIRROR_HOST}）在应用内下载安装。",
+                style = MaterialTheme.typography.labelSmall,
+                color = ZhiweiPalette.StoneMuted,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+
+    if (showArchiveModeDialog) {
+        AlertDialog(
+            onDismissRequest = { showArchiveModeDialog = false },
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = { Text("归档方式", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ArchivePromptMode.entries.forEach { mode ->
+                        val selected = settings.archivePromptMode == mode
+                        PaperCard(
+                            containerColor = if (selected) ZhiweiPalette.CeladonContainer else ZhiweiPalette.LinenLow,
+                            borderColor = if (selected) ZhiweiPalette.SagePrimary else ZhiweiPalette.InkOutline,
+                            cornerRadius = 12.dp,
+                            onClick = {
+                                onChangeArchivePromptMode(mode)
+                                showArchiveModeDialog = false
+                            },
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(mode.label, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = if (mode == ArchivePromptMode.MANUAL) {
+                                        "默认推荐：不弹窗打扰，由你在结果页按需点击归档。"
+                                    } else {
+                                        "分析完成后主动弹出归档确认弹窗，仍需点击确认才落盘。"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ZhiweiPalette.WarmGraphite,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showArchiveModeDialog = false }) { Text("关闭") }
+            },
+        )
+    }
+
+    if (showStorageModeDialog) {
+        var purgeTextsOnDowngrade by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { showStorageModeDialog = false },
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = { Text("档案保存内容", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StorageMode.entries.forEach { mode ->
+                        val selected = settings.storageMode == mode
+                        PaperCard(
+                            containerColor = if (selected) ZhiweiPalette.CeladonContainer else ZhiweiPalette.LinenLow,
+                            borderColor = if (selected) ZhiweiPalette.SagePrimary else ZhiweiPalette.InkOutline,
+                            cornerRadius = 12.dp,
+                            onClick = {
+                                onChangeStorageMode(
+                                    mode,
+                                    mode == StorageMode.METRICS_ONLY && purgeTextsOnDowngrade,
+                                )
+                                showStorageModeDialog = false
+                            },
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(mode.label, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = if (mode == StorageMode.METRICS_ONLY) {
+                                        "默认推荐：仅存日期、分数、四维指标、形态与备忘，不留聊天原文。"
+                                    } else {
+                                        "在整库 AES-256 加密前提下，同步保存核对后的纯文本对话，列表页绝不露出。"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ZhiweiPalette.WarmGraphite,
+                                )
+                            }
+                        }
+                    }
+                    if (settings.storageMode == StorageMode.METRICS_AND_TEXT) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable { purgeTextsOnDowngrade = !purgeTextsOnDowngrade },
+                        ) {
+                            Checkbox(
+                                checked = purgeTextsOnDowngrade,
+                                onCheckedChange = { purgeTextsOnDowngrade = it },
+                            )
+                            Text(
+                                text = "切回 L1 时同步清除历史记录中已存的对话原文（保留趋势分数）",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showStorageModeDialog = false }) { Text("关闭") }
+            },
+        )
+    }
+
+    if (showExportDialog) {
+        var includeDialogue by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { showExportDialog = false },
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = { Text("结构化明文导出", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "提醒：导出的 JSON / CSV 文件为明文，请妥善保管并避免误传公共网盘。默认仅导出指标与形态，不含对话原文。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ZhiweiPalette.OnTerracottaContainer,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ZhiweiPalette.TerracottaContainer)
+                            .padding(10.dp),
+                    )
+                    if (settings.storageMode == StorageMode.METRICS_AND_TEXT) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable { includeDialogue = !includeDialogue },
+                        ) {
+                            Checkbox(checked = includeDialogue, onCheckedChange = { includeDialogue = it })
+                            Text("额外包含历史中保存的对话原文", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                showExportDialog = false
+                                onRequestExportJson(includeDialogue)
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("导出 JSON")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showExportDialog = false
+                                onRequestExportCsv(includeDialogue)
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("导出 CSV")
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showExportDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (showWipeConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showWipeConfirmDialog = false },
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = { Text("清空全部本机档案？", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    text = "将永久删除全部联系人、历次好感度记录、加密数据库文件与 Keystore 密钥。此操作不可撤销。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ZhiweiPalette.WarmGraphite,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showWipeConfirmDialog = false
+                        onWipeAllData()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ZhiweiPalette.CinnabarError),
+                ) {
+                    Text("确认清空")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWipeConfirmDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (showDisclaimerDialog) {
+        AlertDialog(
+            onDismissRequest = { showDisclaimerDialog = false },
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = { Text("分析边界与隐私承诺", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("1. ${ConclusionRuleEngine.BOUNDARY_DISCLAIMER}。", style = MaterialTheme.typography.bodySmall)
+                    Text("2. 聊天片段易受情绪、忙闲与语境缺失影响，短对话结果自动降权，请结合现实沟通判断。", style = MaterialTheme.typography.bodySmall)
+                    Text("3. 推理、OCR 与归档全程本机运行，聊天内容与截图永不上云、永不保存原图；网络权限仅用于手动检查更新，不申请系统通讯录权限。", style = MaterialTheme.typography.bodySmall)
+                    Text("4. 下一步建议姿态全部由本机确定性规则生成，尊重双方边界，绝不提供施压或操控话术。", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDisclaimerDialog = false }) { Text("我知道了") }
+            },
+        )
+    }
+
+    if (showUpdateDialog) {
+        AlertDialog(
+            onDismissRequest = onDismissUpdateDialog,
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = { Text("应用内检查更新", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                InAppUpdateDialogContent(
+                    updateState = updateState,
+                    onRetryCheck = onRetryCheckForUpdate,
+                    onStartDownload = onStartUpdateDownload,
+                    onCancelDownload = onCancelUpdateDownload,
+                    onInstallApk = onInstallUpdateApk,
+                )
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = onDismissUpdateDialog) {
+                    Text(
+                        text = if (updateState is AppUpdateUiState.Downloading) "后台下载" else "关闭",
+                        color = ZhiweiPalette.WarmGraphite,
+                    )
+                }
+            },
+        )
+    }
+
+    if (showDiagnosticsDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiagnosticsDialog = false },
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = { Text("端侧诊断（工程自检）", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "验证内置 W4A32 模型与 8K 分词器在当前设备上的 4 组基准推理误差（门槛 ≤0.10）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ZhiweiPalette.WarmGraphite,
+                    )
+                    if (diagnosticOutput != null) {
+                        Text(
+                            text = diagnosticOutput,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ZhiweiPalette.CharcoalInk,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ZhiweiPalette.LinenLow)
+                                .padding(10.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = onRunOnDeviceDiagnostics,
+                    enabled = !isRunningDiagnostic,
+                    colors = ButtonDefaults.buttonColors(containerColor = ZhiweiPalette.SagePrimary),
+                ) {
+                    Text(if (isRunningDiagnostic) "运行中…" else "运行 4 组端侧自检")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiagnosticsDialog = false }) { Text("关闭") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = ZhiweiPalette.WarmGraphite,
+        modifier = Modifier.padding(start = 4.dp),
+    )
+}
+
+@Composable
+private fun SettingRow(
+    title: String,
+    subtitle: String,
+    trailingText: String,
+    isDestructive: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = if (isDestructive) ZhiweiPalette.CinnabarError else ZhiweiPalette.CharcoalInk,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = ZhiweiPalette.StoneMuted,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = trailingText,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (isDestructive) ZhiweiPalette.CinnabarError else ZhiweiPalette.SagePrimary,
+        )
+    }
+}
+
+@Composable
+private fun ModelStatusRow(
+    title: String,
+    subtitle: String,
+    badge: String,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = ZhiweiPalette.CharcoalInk,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = ZhiweiPalette.StoneMuted,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = ZhiweiPalette.CeladonContainer,
+        ) {
+            Text(
+                text = badge,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = ZhiweiPalette.OnCeladonContainer,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun InAppUpdateDialogContent(
+    updateState: AppUpdateUiState,
+    onRetryCheck: () -> Unit,
+    onStartDownload: (ReleaseUpdateInfo) -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstallApk: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = "当前版本：v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = ZhiweiPalette.CharcoalInk,
+        )
+
+        when (updateState) {
+            AppUpdateUiState.Idle,
+            AppUpdateUiState.Checking,
+            -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(vertical = 8.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.5.dp,
+                        color = ZhiweiPalette.SagePrimary,
+                    )
+                    Text(
+                        text = "正在通过加速站检查最新版本…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ZhiweiPalette.WarmGraphite,
+                    )
+                }
+            }
+
+            is AppUpdateUiState.UpToDate -> {
+                Text(
+                    text = "当前已是最新版本（${updateState.latestTag}），无需更新。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ZhiweiPalette.OnCeladonContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ZhiweiPalette.CeladonContainer.copy(alpha = 0.72f))
+                        .padding(10.dp),
+                )
+                OutlinedButton(
+                    onClick = onRetryCheck,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("重新检查", color = ZhiweiPalette.CharcoalInk)
+                }
+            }
+
+            is AppUpdateUiState.UpdateAvailable -> {
+                val release = updateState.release
+                val sizeLabel = if (release.apkSizeBytes > 0L) {
+                    " · ${formatApkSize(release.apkSizeBytes)}"
+                } else {
+                    ""
+                }
+                Text(
+                    text = "发现新版本：${release.tagName}$sizeLabel",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = ZhiweiPalette.SagePrimary,
+                )
+                if (release.releaseNotes.isNotBlank()) {
+                    Text(
+                        text = release.releaseNotes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ZhiweiPalette.WarmGraphite,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 160.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ZhiweiPalette.LinenLow)
+                            .verticalScroll(rememberScrollState())
+                            .padding(10.dp),
+                    )
+                }
+                Text(
+                    text = "下载源：${UpdateLinks.MIRROR_HOST} 加速站（应用内直下安装，不上传聊天内容）",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ZhiweiPalette.StoneMuted,
+                )
+                Button(
+                    onClick = { onStartDownload(release) },
+                    colors = ButtonDefaults.buttonColors(containerColor = ZhiweiPalette.SagePrimary),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("立即下载并安装")
+                }
+            }
+
+            is AppUpdateUiState.Downloading -> {
+                val pct = updateState.progressFraction
+                Text(
+                    text = "正在下载 ${updateState.release.tagName}（加速站：${UpdateLinks.MIRROR_HOST}）",
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    color = ZhiweiPalette.CharcoalInk,
+                )
+                if (pct != null) {
+                    LinearProgressIndicator(
+                        progress = { pct },
+                        color = ZhiweiPalette.SagePrimary,
+                        trackColor = ZhiweiPalette.LinenLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "${formatApkSize(updateState.downloadedBytes)} / ${formatApkSize(updateState.totalBytes)} (${(pct * 100).toInt()}%)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ZhiweiPalette.WarmGraphite,
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        color = ZhiweiPalette.SagePrimary,
+                        trackColor = ZhiweiPalette.LinenLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "已下载 ${formatApkSize(updateState.downloadedBytes)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ZhiweiPalette.WarmGraphite,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onCancelDownload,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("取消下载", color = ZhiweiPalette.WarmGraphite)
+                }
+            }
+
+            is AppUpdateUiState.ReadyToInstall -> {
+                Text(
+                    text = "新版安装包 ${updateState.release.tagName} 已下载校验完成，可立即安装。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ZhiweiPalette.OnCeladonContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ZhiweiPalette.CeladonContainer.copy(alpha = 0.72f))
+                        .padding(10.dp),
+                )
+                Button(
+                    onClick = onInstallApk,
+                    colors = ButtonDefaults.buttonColors(containerColor = ZhiweiPalette.SagePrimary),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("立即安装")
+                }
+            }
+
+            is AppUpdateUiState.NeedInstallPermission -> {
+                Text(
+                    text = "新版安装包 ${updateState.release.tagName} 已就绪，请先在系统设置中允许知微「安装未知应用」，授权返回后将自动调起安装。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ZhiweiPalette.OnTerracottaContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ZhiweiPalette.TerracottaContainer)
+                        .padding(10.dp),
+                )
+                Button(
+                    onClick = onInstallApk,
+                    colors = ButtonDefaults.buttonColors(containerColor = ZhiweiPalette.SagePrimary),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("前往授权并安装")
+                }
+            }
+
+            is AppUpdateUiState.Error -> {
+                Text(
+                    text = updateState.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ZhiweiPalette.OnTerracottaContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ZhiweiPalette.TerracottaContainer)
+                        .padding(10.dp),
+                )
+                val retryRel = updateState.retryRelease
+                Button(
+                    onClick = {
+                        if (retryRel != null) onStartDownload(retryRel) else onRetryCheck()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ZhiweiPalette.SagePrimary),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (retryRel != null) "重试下载" else "重新检查")
+                }
+            }
+        }
+    }
+}
+
+private fun formatApkSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
+    bytes >= 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+    else -> "$bytes B"
+}

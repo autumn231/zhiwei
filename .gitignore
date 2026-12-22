@@ -1,0 +1,27 @@
+# Android SDK, Kotlin, and Gradle outputs
+/android-sdk/
+.gradle/
+.kotlin/
+**/build/
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.pass
+*.pem
+*.p12
+*service-account*.json
+*credentials*.json
+
+# Packaged binaries and model weights
+*.apk
+*.aab
+*.onnx
+*.pt
+*.pth
+
+# Screenshots and image test fixtures (never commit real chat images)
+*.jpg
+*.jpeg
+*.png
+*.webp

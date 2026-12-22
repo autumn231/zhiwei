@@ -1,0 +1,465 @@
+package app.zhiwei.chatreview
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import app.zhiwei.chatreview.core.dialogue.DialogueParser
+import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
+import app.zhiwei.chatreview.feature.contacts.ContactDetailScreen
+import app.zhiwei.chatreview.feature.contacts.ContactsScreen
+import app.zhiwei.chatreview.feature.contacts.TrendSharePreviewScreen
+import app.zhiwei.chatreview.feature.home.ImportScreen
+import app.zhiwei.chatreview.feature.result.ArchiveToContactSheet
+import app.zhiwei.chatreview.feature.result.ResultScreen
+import app.zhiwei.chatreview.feature.review.ReviewScreen
+import app.zhiwei.chatreview.feature.settings.AppUpdateManager
+import app.zhiwei.chatreview.feature.settings.SettingsScreen
+import app.zhiwei.chatreview.feature.settings.UpdateLinks
+import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
+import app.zhiwei.chatreview.ui.theme.ZhiweiTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: ZhiweiViewModel by viewModels()
+
+    private var pendingExportCsv: Boolean = false
+    private var pendingExportIncludeDialogue: Boolean = false
+
+    private val photoPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 8),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importScreenshots(uris)
+        }
+    }
+
+    private val createDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("*/*"),
+    ) { uri ->
+        if (uri != null) {
+            writeExportToUri(uri, pendingExportCsv, pendingExportIncludeDialogue)
+        }
+    }
+
+    private val installPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        viewModel.onInstallPermissionReturned(AppUpdateManager.canRequestPackageInstalls(this))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+
+        handleShareIntent(intent)
+
+        setContent {
+            ZhiweiTheme {
+                ZhiweiAppHost(
+                    viewModel = viewModel,
+                    onPickScreenshots = ::launchScreenshotPicker,
+                    onRequestExport = ::launchBackupExport,
+                    onShareTrendPng = ::exportAndShareTrendPng,
+                    onOpenExternalUrl = ::openExternalUrl,
+                    onInstallApk = ::launchApkInstaller,
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent == null) return
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                if (intent.type?.startsWith("image/") == true) {
+                    val uri = getParcelableExtraCompat(intent, Intent.EXTRA_STREAM)
+                    if (uri != null) viewModel.importScreenshots(listOf(uri))
+                }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                if (intent.type?.startsWith("image/") == true) {
+                    val uris = getParcelableArrayListExtraCompat(intent, Intent.EXTRA_STREAM)
+                    if (!uris.isNullOrEmpty()) viewModel.importScreenshots(uris)
+                }
+            }
+        }
+    }
+
+    private fun launchScreenshotPicker() {
+        photoPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+        )
+    }
+
+    private fun launchBackupExport(isCsv: Boolean, includeDialogueText: Boolean) {
+        pendingExportCsv = isCsv
+        pendingExportIncludeDialogue = includeDialogueText
+        val fileName = if (isCsv) "zhiwei_archive_export.csv" else "zhiwei_archive_export.json"
+        createDocumentLauncher.launch(fileName)
+    }
+
+    private fun writeExportToUri(uri: Uri, isCsv: Boolean, includeDialogueText: Boolean) {
+        lifecycleScope.launch {
+            try {
+                val payload = viewModel.generateExportPayload(isCsv, includeDialogueText)
+                withContext(Dispatchers.IO) {
+                    contentResolver.openOutputStream(uri)?.use { os ->
+                        os.write(payload.toByteArray(Charsets.UTF_8))
+                        os.flush()
+                    } ?: throw IllegalStateException("无法写入导出文件")
+                }
+                Toast.makeText(this@MainActivity, "备份文件已导出", Toast.LENGTH_SHORT).show()
+            } catch (ex: Exception) {
+                Toast.makeText(this@MainActivity, "导出失败：${ex.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun exportAndShareTrendPng(
+        hideRealName: Boolean,
+        useRelativeDays: Boolean,
+    ) {
+        val state = viewModel.uiState.value
+        val contact = state.activeContact ?: return
+        val records = state.activeContactRecordsAsc
+        if (records.isEmpty()) return
+
+        lifecycleScope.launch {
+            try {
+                val shareUri = viewModel.renderSharePngUri(contact, records, hideRealName, useRelativeDays)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, shareUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(shareIntent, "分享脱敏趋势长图"))
+            } catch (ex: Exception) {
+                Toast.makeText(this@MainActivity, "生成分享图失败：${ex.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun openExternalUrl(url: String) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            startActivity(intent)
+        } catch (ex: Exception) {
+            Toast.makeText(this, "无法打开浏览器：${ex.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun launchApkInstaller(apkFile: File) {
+        if (!apkFile.exists()) {
+            Toast.makeText(this, "安装包已过期，请重新下载", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!AppUpdateManager.canRequestPackageInstalls(this)) {
+            try {
+                installPermissionLauncher.launch(AppUpdateManager.buildUnknownSourcesSettingsIntent(this))
+            } catch (ex: Exception) {
+                Toast.makeText(this, "无法打开安装权限设置：${ex.message}", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        try {
+            startActivity(AppUpdateManager.buildInstallIntent(this, apkFile))
+        } catch (ex: Exception) {
+            Toast.makeText(this, "无法拉起系统安装器：${ex.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getParcelableExtraCompat(intent: Intent, name: String): Uri? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(name, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(name)
+        }
+
+    @Suppress("DEPRECATION")
+    private fun getParcelableArrayListExtraCompat(intent: Intent, name: String): ArrayList<Uri>? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableArrayListExtra(name, Uri::class.java)
+        } else {
+            intent.getParcelableArrayListExtra(name)
+        }
+}
+
+@Composable
+private fun ZhiweiAppHost(
+    viewModel: ZhiweiViewModel,
+    onPickScreenshots: () -> Unit,
+    onRequestExport: (isCsv: Boolean, includeDialogueText: Boolean) -> Unit,
+    onShareTrendPng: (hideRealName: Boolean, useRelativeDays: Boolean) -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
+    onInstallApk: (File) -> Unit,
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(uiState.pendingInstallApk) {
+        val apk = uiState.pendingInstallApk ?: return@LaunchedEffect
+        viewModel.consumePendingInstallApk()
+        onInstallApk(apk)
+    }
+
+    BackHandler(enabled = uiState.backStack.size > 1) {
+        viewModel.navigateBack()
+    }
+
+    when (val dest = uiState.currentDestination) {
+        ZhiweiDestination.Home -> {
+            ImportScreen(
+                recentContacts = uiState.contacts.take(3),
+                totalContactCount = uiState.contacts.size,
+                modelStatus = uiState.modelStatus,
+                isOcrProcessing = uiState.isOcrProcessing,
+                errorBanner = uiState.errorBanner,
+                onDismissError = viewModel::dismissError,
+                onPickScreenshots = onPickScreenshots,
+                onSubmitPastedText = viewModel::importPastedText,
+                onOpenContacts = { viewModel.navigateTo(ZhiweiDestination.Contacts) },
+                onOpenContactDetail = { cid -> viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) },
+                onOpenSettings = { viewModel.navigateTo(ZhiweiDestination.Settings) },
+            )
+        }
+
+        ZhiweiDestination.Review -> {
+            ReviewScreen(
+                turns = uiState.reviewTurns,
+                filteredItems = uiState.filteredOcrItems,
+                detectedHeaderTitle = uiState.detectedHeaderTitle,
+                isLikelyGroupChat = uiState.isLikelyGroupChat,
+                isAnalyzing = uiState.isAnalyzing,
+                onBack = { viewModel.navigateBack() },
+                onReset = viewModel::resetReviewTurns,
+                onFlipAllSpeakers = viewModel::flipAllSpeakers,
+                onSetTurnSpeaker = viewModel::setTurnSpeaker,
+                onEditTurnText = viewModel::editTurnText,
+                onMergeWithPrevious = viewModel::mergeTurnWithPrevious,
+                onSplitTurn = viewModel::splitTurn,
+                onDeleteTurn = viewModel::deleteTurn,
+                onAddTurn = viewModel::addTurn,
+                onRestoreFilteredItem = viewModel::restoreFilteredItem,
+                onStartAnalysis = viewModel::startAnalysis,
+            )
+        }
+
+        ZhiweiDestination.Result -> {
+            val output = uiState.inferenceOutput
+            val conclusion = uiState.conclusion
+            if (output != null && conclusion != null) {
+                val suggestion = remember(
+                    uiState.detectedHeaderTitle,
+                    uiState.isLikelyGroupChat,
+                    uiState.contacts,
+                ) {
+                    viewModel.computeContactSuggestion()
+                }
+                val suggestedButtonName = suggestion.matchedContact?.displayName
+                    ?: suggestion.detectedTitle?.takeIf { !suggestion.isLikelyGroupChat }
+
+                ResultScreen(
+                    output = output,
+                    conclusion = conclusion,
+                    suggestedContactName = suggestedButtonName,
+                    isHistorySnapshot = false,
+                    isAlreadyArchived = uiState.isCurrentResultArchived,
+                    archivedToastText = uiState.archivedToastText,
+                    onBack = { viewModel.navigateBack() },
+                    onEditDialogue = { viewModel.navigateBack() },
+                    onOpenArchiveSheet = { viewModel.setArchiveSheetVisible(true) },
+                    onOpenArchivedTrend = uiState.archivedContactId?.let { cid ->
+                        { viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) }
+                    },
+                    onStartNewReview = viewModel::returnHomeFresh,
+                )
+
+                if (uiState.showArchiveSheet) {
+                    ArchiveToContactSheet(
+                        contacts = uiState.contacts,
+                        suggestion = suggestion,
+                        storageMode = uiState.settings.storageMode,
+                        isFirstTimeArchiving = !uiState.settings.hasAcknowledgedArchivePrivacy,
+                        onDismiss = { viewModel.setArchiveSheetVisible(false) },
+                        onOpenSettings = {
+                            viewModel.setArchiveSheetVisible(false)
+                            viewModel.navigateTo(ZhiweiDestination.Settings)
+                        },
+                        onConfirmArchiveExisting = viewModel::confirmArchiveToExisting,
+                        onConfirmArchiveNewContact = viewModel::confirmArchiveToNewContact,
+                    )
+                }
+            }
+        }
+
+        ZhiweiDestination.Contacts -> {
+            ContactsScreen(
+                contacts = uiState.contacts,
+                allRecords = uiState.allRecords,
+                storageMode = uiState.settings.storageMode,
+                onBack = { viewModel.navigateBack() },
+                onOpenContactDetail = { cid -> viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) },
+                onOpenRecordDetail = { rec -> viewModel.navigateTo(ZhiweiDestination.HistoryRecordDetail(rec)) },
+                onCreateContact = viewModel::createContactOnly,
+            )
+        }
+
+        is ZhiweiDestination.ContactDetail -> {
+            val contact = uiState.activeContact
+                ?: uiState.contacts.firstOrNull { it.contact.id == dest.contactId }?.contact
+            if (contact != null) {
+                ContactDetailScreen(
+                    contact = contact,
+                    recordsAscending = uiState.activeContactRecordsAsc,
+                    allContacts = uiState.contacts,
+                    storageMode = uiState.settings.storageMode,
+                    onBack = { viewModel.navigateBack() },
+                    onOpenSharePreview = { viewModel.navigateTo(ZhiweiDestination.TrendSharePreview(contact.id)) },
+                    onOpenRecordDetail = { rec -> viewModel.navigateTo(ZhiweiDestination.HistoryRecordDetail(rec)) },
+                    onUpdateContact = { n, t, a, note ->
+                        viewModel.updateActiveContact(contact.id, n, t, a, note)
+                    },
+                    onDeleteContact = { viewModel.deleteActiveContact(contact.id) },
+                    onDeleteRecord = { rid -> viewModel.deleteRecord(rid, contact.id) },
+                    onReassignRecord = { rid, targetCid, ts, memo ->
+                        viewModel.reassignRecord(rid, contact.id, targetCid, ts, memo)
+                    },
+                )
+            }
+        }
+
+        is ZhiweiDestination.TrendSharePreview -> {
+            val contact = uiState.activeContact
+                ?: uiState.contacts.firstOrNull { it.contact.id == dest.contactId }?.contact
+            if (contact != null) {
+                TrendSharePreviewScreen(
+                    contact = contact,
+                    recordsAscending = uiState.activeContactRecordsAsc,
+                    onBack = { viewModel.navigateBack() },
+                    onExportPngShare = onShareTrendPng,
+                )
+            }
+        }
+
+        is ZhiweiDestination.HistoryRecordDetail -> {
+            val output = remember(dest.record) { viewModel.recordToInferenceOutput(dest.record) }
+            val restoredTurns = remember(dest.record.dialogueTurnsJson) {
+                DialogueParser.fromJson(dest.record.dialogueTurnsJson)
+            }
+            val conclusion = remember(output, restoredTurns) {
+                ConclusionRuleEngine.evaluate(output, restoredTurns)
+            }
+            ResultScreen(
+                output = output,
+                conclusion = conclusion,
+                suggestedContactName = null,
+                isHistorySnapshot = true,
+                isAlreadyArchived = true,
+                archivedToastText = null,
+                onBack = { viewModel.navigateBack() },
+                onEditDialogue = {},
+                onOpenArchiveSheet = {},
+                onOpenArchivedTrend = null,
+                onStartNewReview = {},
+            )
+        }
+
+        ZhiweiDestination.Settings -> {
+            SettingsScreen(
+                settings = uiState.settings,
+                modelStatus = uiState.modelStatus,
+                diagnosticOutput = uiState.diagnosticOutput,
+                isRunningDiagnostic = uiState.isRunningDiagnostic,
+                showUpdateDialog = uiState.showUpdateDialog,
+                updateState = uiState.updateState,
+                onBack = { viewModel.navigateBack() },
+                onChangeArchivePromptMode = viewModel::setArchivePromptMode,
+                onChangeStorageMode = viewModel::setStorageMode,
+                onRequestExportJson = { inc -> onRequestExport(false, inc) },
+                onRequestExportCsv = { inc -> onRequestExport(true, inc) },
+                onWipeAllData = viewModel::wipeAllData,
+                onRunOnDeviceDiagnostics = viewModel::runOnDeviceDiagnostics,
+                onOpenRepoUrl = { onOpenExternalUrl(UpdateLinks.REPO_URL) },
+                onCheckForUpdate = viewModel::openUpdateDialogAndCheck,
+                onRetryCheckForUpdate = viewModel::checkForUpdates,
+                onStartUpdateDownload = viewModel::startUpdateDownload,
+                onCancelUpdateDownload = viewModel::cancelUpdateDownload,
+                onInstallUpdateApk = viewModel::requestInstallReadyApk,
+                onDismissUpdateDialog = viewModel::dismissUpdateDialog,
+            )
+        }
+    }
+
+    // One-time alias offer dialog when user manually archives an OCR-detected new remark under an existing contact
+    val aliasOffer = uiState.aliasOfferPrompt
+    if (aliasOffer != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissAliasOffer,
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = { Text("关联曾用备注名？", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    text = "将「${aliasOffer.detectedAlias}」记为「${aliasOffer.contactName}」的曾用备注，下次截到该顶栏时即可自动匹配？",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ZhiweiPalette.WarmGraphite,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = viewModel::acceptAliasOffer,
+                    colors = ButtonDefaults.buttonColors(containerColor = ZhiweiPalette.SagePrimary),
+                ) {
+                    Text("记住别名")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissAliasOffer) {
+                    Text("不用了", color = ZhiweiPalette.WarmGraphite)
+                }
+            },
+        )
+    }
+}
