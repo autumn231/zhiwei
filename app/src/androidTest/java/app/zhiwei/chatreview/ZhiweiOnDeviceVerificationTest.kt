@@ -14,6 +14,7 @@ import android.graphics.drawable.AnimatedImageDrawable
 import android.os.Build
 import android.os.Debug
 import android.util.Log
+import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.zhiwei.chatreview.core.aidraft.EncryptedAiDraftConfigStore
@@ -32,7 +33,9 @@ import app.zhiwei.chatreview.core.model.Speaker
 import app.zhiwei.chatreview.core.ocr.PpOcrV6Engine
 import app.zhiwei.chatreview.core.ocr.WechatOcrPipeline
 import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
+import app.zhiwei.chatreview.core.share.IncomingSharePayload
 import app.zhiwei.chatreview.core.share.ResultShareGifRenderer
+import app.zhiwei.chatreview.core.share.ShareIntentExtractor
 import app.zhiwei.chatreview.core.share.ShareParseConfidence
 import app.zhiwei.chatreview.core.share.TrendShareGifRenderer
 import app.zhiwei.chatreview.core.share.TrendShareModelBuilder
@@ -49,8 +52,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -377,6 +383,146 @@ class ZhiweiOnDeviceVerificationTest {
             )
         } finally {
             engine.close()
+        }
+    }
+
+    @Test
+    fun verifyWechatNativeZipShareEndToEndScoringOnArm64() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val pm = ctx.packageManager
+
+        // 1. Verify ACTION_SEND & ACTION_SEND_MULTIPLE resolve application/zip & application/octet-stream
+        for (action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) {
+            for (mime in listOf("application/zip", "application/octet-stream", "text/plain")) {
+                val queryIntent = Intent(action).apply {
+                    type = mime
+                    `package` = ctx.packageName
+                }
+                assertTrue(
+                    "MainActivity must resolve $action $mime",
+                    pm.queryIntentActivities(queryIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                        .any { it.activityInfo.name.endsWith("MainActivity") },
+                )
+            }
+        }
+
+        // 2. Synthesize WeChat native forwarded ZIP with GBK filenames, media attachments & [图片] placeholder
+        val nativeTxt = """
+            ·林夏
+            2026年12月22日 20:15
+            刚开完会，手机一直静音
+
+            ·阿明
+            2026年12月22日 20:16
+            没事，你先喘口气，晚饭吃了吗？
+
+            ·林夏
+            2026年12月22日 20:17
+            [图片] 现场照片_01.jpg
+
+            ·林夏
+            2026年12月22日 20:18
+            还没，一会儿楼下买点。周末那个插画展还开吗？
+
+            ·阿明
+            2026年12月22日 20:19
+            开的，想去的话我提前帮你预约，下午三点左右方便吗？
+
+            ·林夏
+            2026年12月22日 20:20
+            好呀，三点半挺合适，晚点我也找找附近安静点的地方吃饭
+        """.trimIndent()
+
+        val shareDir = File(ctx.cacheDir, "share").apply { mkdirs() }
+        val syntheticZipFile = File(shareDir, "wechat_native_gbk_verify.zip")
+        try {
+            val gbk = Charset.forName("GBK")
+            syntheticZipFile.outputStream().use { fos ->
+                ZipOutputStream(fos, gbk).use { zos ->
+                    zos.putNextEntry(ZipEntry("林夏和阿明的聊天记录.txt"))
+                    zos.write(nativeTxt.toByteArray(StandardCharsets.UTF_8))
+                    zos.closeEntry()
+
+                    zos.putNextEntry(ZipEntry("附件/现场照片_01.jpg"))
+                    zos.write(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10))
+                    zos.closeEntry()
+
+                    zos.putNextEntry(ZipEntry("语音_01.amr"))
+                    zos.write("#!AMR\nfake-audio".toByteArray(StandardCharsets.US_ASCII))
+                    zos.closeEntry()
+                }
+            }
+
+            val contentUri = FileProvider.getUriForFile(
+                ctx,
+                "${ctx.packageName}.fileprovider",
+                syntheticZipFile,
+            )
+
+            // 3. Extract via ShareIntentExtractor (application/zip & application/octet-stream)
+            val zipIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/zip"
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+            }
+            val payload = ShareIntentExtractor.extract(ctx, zipIntent) as IncomingSharePayload.Text
+            assertTrue("Must recognize WeChat ZIP payload", payload.isFromWechatZip)
+            assertEquals(2, payload.ignoredAttachmentCount)
+            assertEquals("林夏和阿明的聊天记录", payload.subject)
+
+            val octetIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/octet-stream"
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+            }
+            val octetPayload = ShareIntentExtractor.extract(ctx, octetIntent) as IncomingSharePayload.Text
+            assertTrue(octetPayload.isFromWechatZip)
+            assertEquals(payload.text, octetPayload.text)
+
+            // 4. Parse native TXT -> confirm self speaker pick required -> assign "阿明" as ME
+            val parsed = WechatShareTextParser.parse(payload.text, payload.subject)
+            assertEquals(ShareParseConfidence.AMBIGUOUS, parsed.confidence)
+            assertTrue("Native WeChat ZIP TXT must require user self-speaker confirmation", parsed.needsSpeakerRolePick)
+            assertEquals(listOf("林夏", "阿明"), parsed.detectedSpeakers)
+            assertEquals(6, parsed.turns.size)
+            assertTrue(parsed.turns[2].isImagePlaceholder)
+            assertEquals("[图片]", parsed.turns[2].text)
+
+            val (resolvedTurns, inferredHeader) = WechatShareTextParser.assignSelfSpeaker(
+                turns = parsed.turns,
+                selfSpeakerName = "阿明",
+                currentHeaderTitle = parsed.detectedHeaderTitle,
+                isLikelyGroupChat = parsed.isLikelyGroupChat,
+            )
+            assertEquals("林夏", inferredHeader)
+            assertTrue(resolvedTurns.none { it.needsConfirmation || it.speaker == Speaker.UNKNOWN })
+
+            // 5. Run end-to-end ARM64 W4A32 ONNX inference + 9-tier conclusion rule engine
+            val engine = OnnxInferenceEngine(ctx)
+            try {
+                val out = engine.infer(resolvedTurns)
+                val conclusion = ConclusionRuleEngine.evaluate(out, resolvedTurns)
+                assertTrue("Score must be in [0, 100], got ${out.engagementScore}", out.engagementScore in 0f..100f)
+                assertEquals(6, out.turnCount)
+                assertEquals(4, out.otherTurnCount)
+                assertTrue("Conclusion headline must not be blank", conclusion.headline.isNotBlank())
+
+                Log.i(
+                    TAG,
+                    String.format(
+                        Locale.US,
+                        "V121_ZIP_SHARE_GATE=PASSED subject=%s ignored=%d header=%s turns=%d score=%.2f pattern=%s",
+                        payload.subject,
+                        payload.ignoredAttachmentCount,
+                        inferredHeader,
+                        resolvedTurns.size,
+                        out.engagementScore,
+                        conclusion.pattern.name,
+                    ),
+                )
+            } finally {
+                engine.close()
+            }
+        } finally {
+            syntheticZipFile.delete()
         }
     }
 

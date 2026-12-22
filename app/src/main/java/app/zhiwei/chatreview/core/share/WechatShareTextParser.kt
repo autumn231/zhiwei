@@ -61,6 +61,35 @@ object WechatShareTextParser {
         "[图片]", "[照片]", "[图片消息]", "[image]", "[photo]", "[picture]",
     )
 
+    private val IMAGE_PLACEHOLDER_WITH_FILE_REGEX = Regex(
+        "^\\[(?:图片|照片|图片消息|image|photo|picture)](?:\\s+(.+))?$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val MEDIA_PLACEHOLDER_WITH_FILENAME_REGEX = Regex(
+        "^\\[(视频|语音|动画表情|表情|文件)]\\s+\\S+\\.[a-zA-Z0-9]{1,8}$",
+    )
+
+    // Native WeChat ZIP TXT format:
+    //   ·昵称
+    //   2026年12月21日 20:15
+    //   正文 / [图片] filename.jpg
+    private val NATIVE_DOT_SPEAKER_REGEX = Regex("^[·•・‧]\\s*(.{1,40}?)\\s*$")
+    private val NATIVE_DATETIME_LINE_REGEX = Regex(
+        "^(?:" +
+            "\\d{4}年\\d{1,2}月\\d{1,2}日" +
+            "|\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}" +
+            "|\\d{1,2}月\\d{1,2}日" +
+            "|\\d{1,2}[-/.]\\d{1,2}" +
+            ")\\s+(?:(?:上午|下午|晚上|凌晨|中午)\\s*)?\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s*(?:AM|PM|am|pm))?$",
+    )
+    private val NATIVE_DOT_INLINE_HEADER_REGEX = Regex(
+        "^[·•・‧]\\s*(.{1,40}?)\\s+(" +
+            "(?:\\d{4}年\\d{1,2}月\\d{1,2}日|\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2})" +
+            "\\s+(?:(?:上午|下午|晚上|凌晨|中午)\\s*)?\\d{1,2}:\\d{2}(?::\\d{2})?" +
+            ")$",
+    )
+
     private val PURE_SEPARATOR_REGEX = Regex("^[\\-—–=_*·~•\\s]{3,}$")
 
     private val DATE_DIVIDER_REGEX = Regex(
@@ -194,7 +223,23 @@ object WechatShareTextParser {
             }
         }
 
-        // 2. Try structured timestamped WeChat merged-forward parsing first
+        // 2. Try WeChat native ZIP TXT format (`·昵称` / `年月日 时:分` / 正文) first.
+        // Native TXT carries nicknames only without Me/Other direction, so user always picks "Me".
+        val nativeDotParse = tryParseWechatNativeDotFormat(allLines, startIdx)
+        if (nativeDotParse != null) {
+            val combinedFiltered = filteredItems + nativeDotParse.filtered
+            return buildStructuredResult(
+                rawText = normalized,
+                messages = nativeDotParse.messages,
+                unmatchedLines = nativeDotParse.unmatchedLines,
+                filteredItems = combinedFiltered,
+                titleInfo = titleInfo,
+                hasTimestamps = true,
+                requireExplicitRolePick = true,
+            )
+        }
+
+        // 3. Try structured timestamped WeChat merged-forward parsing
         val timestampedParse = tryParseTimestampedWechat(allLines, startIdx)
         if (timestampedParse != null) {
             val combinedFiltered = filteredItems + timestampedParse.filtered
@@ -208,7 +253,7 @@ object WechatShareTextParser {
             )
         }
 
-        // 3. Try structured colon-separated parsing (`我：...` / `林夏：...`)
+        // 4. Try structured colon-separated parsing (`我：...` / `林夏：...`)
         val colonParse = tryParseColonDialogue(allLines, startIdx)
         if (colonParse != null) {
             val combinedFiltered = filteredItems + colonParse.filtered
@@ -222,7 +267,7 @@ object WechatShareTextParser {
             )
         }
 
-        // 4. Degrade cleanly to editable raw text + per-line pending confirmation turns
+        // 5. Degrade cleanly to editable raw text + per-line pending confirmation turns
         return buildDegradedResult(
             rawText = normalized,
             lines = allLines,
@@ -276,6 +321,112 @@ object WechatShareTextParser {
         val unmatchedLines: List<String>,
         val filtered: List<FilteredOcrItem>,
     )
+
+    private fun tryParseWechatNativeDotFormat(lines: List<String>, startIdx: Int): CandidateParse? {
+        val messages = mutableListOf<RawMessage>()
+        val unmatched = mutableListOf<String>()
+        val filtered = mutableListOf<FilteredOcrItem>()
+
+        var current: RawMessage? = null
+        var blankStreak = 0
+        var i = startIdx
+
+        while (i < lines.size) {
+            val trimmed = lines[i].trim()
+            if (trimmed.isEmpty()) {
+                blankStreak++
+                i++
+                continue
+            }
+            if (PURE_SEPARATOR_REGEX.matches(trimmed)) {
+                current = null
+                blankStreak++
+                i++
+                continue
+            }
+
+            // Primary native format: Line i = `·昵称`, Line i+1 = `2026年12月21日 20:15`
+            val dotSpeakerMatch = NATIVE_DOT_SPEAKER_REGEX.matchEntire(trimmed)
+            if (dotSpeakerMatch != null && i + 1 < lines.size) {
+                val nextTrimmed = lines[i + 1].trim()
+                val speakerCandidate = dotSpeakerMatch.groupValues[1].trim()
+                if (speakerCandidate.isNotEmpty() &&
+                    !PURE_SEPARATOR_REGEX.matches(speakerCandidate) &&
+                    NATIVE_DATETIME_LINE_REGEX.matches(nextTrimmed) &&
+                    isPlausibleTimestamp(nextTrimmed)
+                ) {
+                    val msg = RawMessage(
+                        rawSpeaker = speakerCandidate,
+                        timestamp = nextTrimmed,
+                        lines = mutableListOf(),
+                        hasTimestampHeader = true,
+                    )
+                    messages.add(msg)
+                    current = msg
+                    blankStreak = 0
+                    i += 2
+                    continue
+                }
+            }
+
+            // Variant: `·昵称 2026年12月21日 20:15` on one line
+            val inlineDotMatch = NATIVE_DOT_INLINE_HEADER_REGEX.matchEntire(trimmed)
+            if (inlineDotMatch != null) {
+                val speakerCandidate = inlineDotMatch.groupValues[1].trim()
+                val ts = inlineDotMatch.groupValues[2].trim()
+                if (speakerCandidate.isNotEmpty() && isPlausibleTimestamp(ts)) {
+                    val msg = RawMessage(
+                        rawSpeaker = speakerCandidate,
+                        timestamp = ts,
+                        lines = mutableListOf(),
+                        hasTimestampHeader = true,
+                    )
+                    messages.add(msg)
+                    current = msg
+                    blankStreak = 0
+                    i++
+                    continue
+                }
+            }
+
+            if (DATE_DIVIDER_REGEX.matches(trimmed)) {
+                current = null
+                filtered.add(FilteredOcrItem(UUID.randomUUID().toString(), trimmed, "日期分隔"))
+                blankStreak = 0
+                i++
+                continue
+            }
+            if (SYSTEM_NOTICE_REGEX.matches(trimmed) && (current == null || blankStreak >= 1)) {
+                current = null
+                filtered.add(FilteredOcrItem(UUID.randomUUID().toString(), trimmed, "系统提示"))
+                blankStreak = 0
+                i++
+                continue
+            }
+
+            if (current != null) {
+                current.lines.add(trimmed)
+                blankStreak = 0
+            } else {
+                unmatched.add(trimmed)
+                blankStreak = 0
+            }
+            i++
+        }
+
+        val nonEmptyMessages = messages.filter { it.lines.isNotEmpty() }
+        if (nonEmptyMessages.isEmpty()) return null
+        if (nonEmptyMessages.size == 1 && unmatched.isNotEmpty()) return null
+
+        val matchedBodyCount = nonEmptyMessages.sumOf { it.lines.size }
+        val totalBodyCount = matchedBodyCount + unmatched.size
+        if (totalBodyCount == 0) return null
+
+        val unmatchedRatio = unmatched.size.toFloat() / totalBodyCount.toFloat()
+        if (unmatchedRatio >= 0.40f) return null
+
+        return CandidateParse(nonEmptyMessages, unmatched, filtered)
+    }
 
     private fun tryParseTimestampedWechat(lines: List<String>, startIdx: Int): CandidateParse? {
         val messages = mutableListOf<RawMessage>()
@@ -436,6 +587,7 @@ object WechatShareTextParser {
         filteredItems: List<FilteredOcrItem>,
         titleInfo: TitleInfo?,
         hasTimestamps: Boolean,
+        requireExplicitRolePick: Boolean = false,
     ): WechatShareParseResult {
         val limitedMessages = messages.take(MAX_TURNS)
         val distinctRawSpeakers = linkedSetOf<String>()
@@ -443,46 +595,52 @@ object WechatShareTextParser {
             distinctRawSpeakers.add(m.rawSpeaker)
         }
 
-        val hasExplicitSelf = distinctRawSpeakers.any { isExplicitSelf(it) }
-        val hasExplicitOther = distinctRawSpeakers.any { isExplicitOther(it) }
+        val hasExplicitSelf = !requireExplicitRolePick && distinctRawSpeakers.any { isExplicitSelf(it) }
+        val hasExplicitOther = !requireExplicitRolePick && distinctRawSpeakers.any { isExplicitOther(it) }
         val isLikelyGroupChat = (titleInfo?.isLikelyGroupChat == true) || distinctRawSpeakers.size > 2
 
-        // Determine if we know with high confidence who is ME vs OTHER
+        // Determine if we know with high confidence who is ME vs OTHER.
+        // For native WeChat ZIP TXT (`·昵称` / `年月日 时:分`), nicknames carry no Me/Other direction,
+        // so we never auto-guess from nicknames or title and always ask the user to pick "Me".
         val knownSelfFromTitle = titleInfo?.knownSelfName
         val knownOtherFromTitle = titleInfo?.knownOtherName
 
-        val resolvedSelfName: String? = when {
-            hasExplicitSelf -> distinctRawSpeakers.firstOrNull { isExplicitSelf(it) }
-            knownSelfFromTitle != null && distinctRawSpeakers.contains(knownSelfFromTitle) -> knownSelfFromTitle
-            knownOtherFromTitle != null && !isLikelyGroupChat && distinctRawSpeakers.size == 2 &&
-                distinctRawSpeakers.contains(knownOtherFromTitle) ->
-                distinctRawSpeakers.firstOrNull { it != knownOtherFromTitle }
-            hasExplicitOther && !isLikelyGroupChat && distinctRawSpeakers.size == 2 ->
-                distinctRawSpeakers.firstOrNull { !isExplicitOther(it) }
-            else -> null
+        val resolvedSelfName: String? = if (requireExplicitRolePick) {
+            null
+        } else {
+            when {
+                hasExplicitSelf -> distinctRawSpeakers.firstOrNull { isExplicitSelf(it) }
+                knownSelfFromTitle != null && distinctRawSpeakers.contains(knownSelfFromTitle) -> knownSelfFromTitle
+                knownOtherFromTitle != null && !isLikelyGroupChat && distinctRawSpeakers.size == 2 &&
+                    distinctRawSpeakers.contains(knownOtherFromTitle) ->
+                    distinctRawSpeakers.firstOrNull { it != knownOtherFromTitle }
+                hasExplicitOther && !isLikelyGroupChat && distinctRawSpeakers.size == 2 ->
+                    distinctRawSpeakers.firstOrNull { !isExplicitOther(it) }
+                else -> null
+            }
         }
 
-        val allSpeakersExplicit = distinctRawSpeakers.all { isExplicitSpeaker(it) }
-        val needsSpeakerRolePick = !allSpeakersExplicit && resolvedSelfName == null
+        val allSpeakersExplicit = !requireExplicitRolePick && distinctRawSpeakers.all { isExplicitSpeaker(it) }
+        val needsSpeakerRolePick = requireExplicitRolePick || (!allSpeakersExplicit && resolvedSelfName == null)
 
         val turns = mutableListOf<DialogueTurn>()
         for (msg in limitedMessages) {
             val content = msg.lines.joinToString("\n").trim()
             if (content.isEmpty()) continue
             val isImg = isImagePlaceholder(content)
-            val displayContent = if (isImg) "[图片]" else content
+            val displayContent = if (isImg) "[图片]" else normalizeMediaPlaceholder(content)
 
             val speaker: Speaker
             val needsConfirm: Boolean
             val hint: String?
 
             when {
-                isExplicitSelf(msg.rawSpeaker) -> {
+                !requireExplicitRolePick && isExplicitSelf(msg.rawSpeaker) -> {
                     speaker = Speaker.ME
                     needsConfirm = false
                     hint = null
                 }
-                isExplicitOther(msg.rawSpeaker) -> {
+                !requireExplicitRolePick && isExplicitOther(msg.rawSpeaker) -> {
                     speaker = Speaker.OTHER
                     needsConfirm = false
                     hint = null
@@ -507,7 +665,11 @@ object WechatShareTextParser {
                     isImagePlaceholder = isImg,
                     needsConfirmation = needsConfirm,
                     confirmationHint = hint,
-                    sourceSpeakerName = if (isExplicitSpeaker(msg.rawSpeaker)) null else msg.rawSpeaker,
+                    sourceSpeakerName = if (!requireExplicitRolePick && isExplicitSpeaker(msg.rawSpeaker)) {
+                        null
+                    } else {
+                        msg.rawSpeaker
+                    },
                     sourceTimestamp = msg.timestamp,
                 ),
             )
@@ -556,7 +718,11 @@ object WechatShareTextParser {
         }
 
         val speakerCandidates = if (needsSpeakerRolePick) {
-            distinctRawSpeakers.filterNot { isExplicitSpeaker(it) }
+            if (requireExplicitRolePick) {
+                distinctRawSpeakers.toList()
+            } else {
+                distinctRawSpeakers.filterNot { isExplicitSpeaker(it) }
+            }
         } else {
             emptyList()
         }
@@ -795,6 +961,21 @@ object WechatShareTextParser {
 
     private fun isImagePlaceholder(content: String): Boolean {
         val trimmed = content.trim()
-        return trimmed.lowercase() in IMAGE_PLACEHOLDER_TOKENS || trimmed.startsWith("[图片消息")
+        if (trimmed.contains('\n')) return false
+        if (trimmed.lowercase() in IMAGE_PLACEHOLDER_TOKENS || trimmed.startsWith("[图片消息")) {
+            return true
+        }
+        val match = IMAGE_PLACEHOLDER_WITH_FILE_REGEX.matchEntire(trimmed) ?: return false
+        val trailing = match.groupValues[1].trim()
+        if (trailing.isEmpty()) return true
+        // Native WeChat ZIP TXT encodes image messages as `[图片] filename.jpg`
+        return trailing.length <= 120 && !trailing.any { it == '。' || it == '！' || it == '？' }
+    }
+
+    private fun normalizeMediaPlaceholder(content: String): String {
+        val trimmed = content.trim()
+        if (trimmed.contains('\n')) return trimmed
+        val match = MEDIA_PLACEHOLDER_WITH_FILENAME_REGEX.matchEntire(trimmed)
+        return if (match != null) "[${match.groupValues[1]}]" else trimmed
     }
 }

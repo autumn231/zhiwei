@@ -1,11 +1,11 @@
-# 知微（Zhiwei）v1.2.0 — 本机离线推理好感度显示器
+# 知微（Zhiwei）v1.2.1 — 本机离线推理好感度显示器
 
-基于 Kotlin + Jetpack Compose + Material 3（暖纸素雅风）构建的端侧离线好感度显示器，面向双人中文对话提供「微信合并转发文本/截图导入 → 气泡核对 → 9 档规则与 3 轴三角图好感度结果 → 手动加密归档与长期趋势图 → 脱敏 PNG / 动图 GIF 系统分享 → 可选自备 Key AI 回复草稿」完整闭环。
+基于 Kotlin + Jetpack Compose + Material 3（暖纸素雅风）构建的端侧离线好感度显示器，面向双人中文对话提供「微信原生转发聊天 ZIP / 合并转发文本 / 截图导入 → 气泡核对 → 9 档规则与 3 轴三角图好感度结果 → 手动加密归档与长期趋势图 → 脱敏 PNG / 动图 GIF 系统分享 → 可选自备 Key AI 回复草稿」完整闭环。
 
 ## 核心架构与隐私特性
 
-- **包名**：`app.zhiwei.chatreview`（`versionCode=6` / `versionName=1.2.0`，`minSdk=26`，`targetSdk=35`，仅 `arm64-v8a`）
-- **微信转发系统分享接收（零新增权限）**：清单声明接收 `ACTION_SEND` / `ACTION_SEND_MULTIPLE` 的 `text/*`（并保留既有 `image/*` 截图分享），通过有界流安全读取 `EXTRA_TEXT` / `EXTRA_STREAM`（仅 `content://`）/ `ClipData`，自动解析微信合并转发文本格式（说话人 / 时间戳 / 多行正文 / 日期分隔 / 图片占位 / 系统提示），直接映射到现有对话气泡结构；面对两位昵称时提供一键选择「哪位是我」，格式不标准或解析不准时自动降级为可编辑原文 + 逐条确认说话人，后续离线打分流程完全不变
+- **包名**：`app.zhiwei.chatreview`（`versionCode=7` / `versionName=1.2.1`，`minSdk=26`，`targetSdk=35`，仅 `arm64-v8a`）
+- **微信原生 ZIP 与文本转发系统分享接收（零新增权限）**：清单声明接收 `ACTION_SEND` / `ACTION_SEND_MULTIPLE` 的 `application/zip`、`application/octet-stream`、`text/*`（并保留既有 `image/*` 截图分享），仅读取 `content://` 授权流并在内存直接解包微信原生聊天记录 ZIP（兼容 GBK / UTF-8 文件名与正文，仅提取聊天记录 `.txt` 并忽略附件，内置条目数与解压大小上限防 zip bomb）；原生解析微信 `·昵称` / `年月日 时:分` / 正文及 `[图片] 文件名` 占位格式（同时兼容各类合并转发文本），映射到现有对话气泡结构，在核对页提供一键选择「哪位是我」，格式不标准时自动降级为可编辑原文 + 逐条确认说话人，后续离线打分流程完全不变
 - **本机离线推理 · 默认零聊天上传**：好感度推理、OCR 与 SQLCipher 加密档案全部在手机本地运行，不申请系统通讯录权限（`READ_CONTACTS`），无 key 完整闭环完全不变；网络权限（`INTERNET` + `REQUEST_INSTALL_PACKAGES`）仅用于用户手动点击「检查更新」（经 `github.tbit.xin` 加速站下载安装）或用户主动开启并填入自备 LLM Key 后手动生成 AI 回复草稿，默认绝不后台自动联网
 - **可选 AI 回复草稿（默认关闭 · 自备 Key）**：支持 OpenAI 兼容接口（DeepSeek / OpenAI / 通义千问 / Moonshot / 自定义 HTTPS 接口），精炼系统提示词结合好感度结论、风险门控与建议姿态生成可编辑、可一键复制的中文回复草稿；API Key 仅使用 Android Keystore AES-256-GCM 加密存本机，永不打印、不入仓、不入云备份
 - **动图导出与脱敏分享（PNG + GIF）**：支持趋势图（静态 PNG 与曲线渐进动图 GIF）及单次好感度结果动图（3 轴三角图展开 + 分数推进 GIF）纯端侧离线编码导出，通过 `FileProvider` 拉起系统分享；趋势分享默认隐藏原备注名、默认相对天数、物理隔离原文与备忘
@@ -27,7 +27,7 @@
 - `core/ocr`：`PpOcrV6Engine`、`PpOcrV6PostProcessor`、`WechatBubbleRegionDetector`、`HeaderTitleParser`、`ContactMatcher`、`WechatBubbleSegmenter`、`WechatOcrPipeline`（PP-OCRv6 tiny ONNX、气泡锚定切分、EXIF 旋正、>4096 缩图、>8192 切片去重、双侧图片气泡、底色与灰区冲突拦截）
 - `core/storage`：`KeystoreKeyManager`、`SqlCipherArchiveRepository`、`UserSettingsStore`
 - `core/aidraft`：`AiDraftConfigStore`（Android Keystore AES-256-GCM 密钥保管）、`AiReplyPromptBuilder`（精炼系统提示词）、`AiReplyDraftClient`（OpenAI 兼容 HTTPS 客户端）
-- `core/share`：`ShareIntentExtractor`（系统分享文本/图片安全有界提取）、`WechatShareTextParser`（微信合并转发文本解析与降级回退）、`TrendShareModelBuilder`、`TrendSharePngRenderer`（1080×1280 脱敏 PNG）、`AnimatedGifEncoder`、`TrendShareGifRenderer`、`ResultShareGifRenderer`（纯 Kotlin GIF89a 动图导出）
+- `core/share`：`WechatZipArchiveExtractor`（内存有界安全解包微信原生聊天 ZIP，兼容 GBK/UTF-8 并防 zip bomb）、`ShareIntentExtractor`（系统分享 ZIP/文本/图片安全有界提取）、`WechatShareTextParser`（微信原生 `·昵称` TXT 与合并转发文本解析与降级回退）、`TrendShareModelBuilder`、`TrendSharePngRenderer`（1080×1280 脱敏 PNG）、`AnimatedGifEncoder`、`TrendShareGifRenderer`、`ResultShareGifRenderer`（纯 Kotlin GIF89a 动图导出）
 - `feature/home`、`feature/review`、`feature/result`、`feature/contacts`、`feature/settings`：六页 Compose UI 与弹窗
 - `ui/theme`、`ui/components`：暖纸素雅风 MD3 Design Tokens、3 轴三角图、交互趋势图与微线
 

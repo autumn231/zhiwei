@@ -13,6 +13,8 @@ import app.zhiwei.chatreview.core.share.IncomingSharePayload
 import app.zhiwei.chatreview.core.share.ShareIntentExtractor
 import app.zhiwei.chatreview.core.share.ShareParseConfidence
 import app.zhiwei.chatreview.core.share.WechatShareTextParser
+import app.zhiwei.chatreview.core.share.WechatZipArchiveExtractor
+import app.zhiwei.chatreview.core.share.ZipExtractResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -24,8 +26,12 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -61,6 +67,19 @@ class WechatShareReceiverAndParserTest {
             pm.queryIntentActivities(sendImageIntent, PackageManager.MATCH_DEFAULT_ONLY)
                 .any { it.activityInfo.name.endsWith("MainActivity") },
         )
+
+        val zipAndOctetMimes = listOf("application/zip", "application/octet-stream")
+        val actions = listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)
+        for (action in actions) {
+            for (mime in zipAndOctetMimes) {
+                val intent = Intent(action).apply { type = mime }
+                assertTrue(
+                    "MainActivity must resolve $action with $mime",
+                    pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                        .any { it.activityInfo.name.endsWith("MainActivity") },
+                )
+            }
+        }
 
         val pkgInfo = pm.getPackageInfo(ctx.packageName, PackageManager.GET_PERMISSIONS)
         val perms = pkgInfo.requestedPermissions?.toSet().orEmpty()
@@ -282,6 +301,195 @@ class WechatShareReceiverAndParserTest {
 
         // 7. Non-share intent returns null
         assertNull(ShareIntentExtractor.extract(ctx, Intent(Intent.ACTION_MAIN)))
+    }
+
+    @Test
+    fun extractsAndParsesSyntheticWechatNativeZipWithGbkEntryNamesAndAttachments() {
+        val ctx = RuntimeEnvironment.getApplication()
+        Robolectric.buildContentProvider(InMemoryTextContentProvider::class.java)
+            .create("app.zhiwei.chatreview.testshare")
+
+        val nativeTxt = """
+            ·林夏
+            2026年12月21日 20:15
+            刚开完会，手机一直静音
+            刚看到你消息
+
+            ·阿明
+            2026年12月21日 20:16
+            没事，你先喘口气，晚饭吃了吗？
+
+            ·林夏
+            2026年12月21日 20:18
+            [图片] 照片_01.jpg
+
+            ·林夏
+            2026年12月21日 20:19
+            还没，一会儿楼下买点。周末那个展还开吗？
+        """.trimIndent()
+
+        val gbk = Charset.forName("GBK")
+        val zipBytes = buildZipBytes(
+            charset = gbk,
+            entries = listOf(
+                "林夏和阿明的聊天记录.txt" to nativeTxt.toByteArray(StandardCharsets.UTF_8),
+                "照片_01.jpg" to byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10),
+                "附件/语音_01.amr" to "#!AMR\nfake-audio-bytes".toByteArray(StandardCharsets.US_ASCII),
+                "__MACOSX/._林夏和阿明的聊天记录.txt" to byteArrayOf(0x00, 0x05, 0x16, 0x07),
+            ),
+        )
+        InMemoryTextContentProvider.files["wechat_chat.zip"] = zipBytes
+        val zipUri = Uri.parse("content://app.zhiwei.chatreview.testshare/wechat_chat.zip")
+
+        // 1. ACTION_SEND + application/zip
+        val sendZipIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/zip"
+            putExtra(Intent.EXTRA_STREAM, zipUri)
+        }
+        val payload = ShareIntentExtractor.extract(ctx, sendZipIntent) as IncomingSharePayload.Text
+        assertTrue("Payload must flag WeChat ZIP source", payload.isFromWechatZip)
+        assertEquals(2, payload.ignoredAttachmentCount)
+        assertEquals("林夏和阿明的聊天记录", payload.subject)
+        assertFalse(payload.wasTruncated)
+
+        // 2. ACTION_SEND + application/octet-stream (WeChat often emits octet-stream)
+        val sendOctetIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_STREAM, zipUri)
+        }
+        val octetPayload = ShareIntentExtractor.extract(ctx, sendOctetIntent) as IncomingSharePayload.Text
+        assertTrue(octetPayload.isFromWechatZip)
+        assertEquals(payload.text, octetPayload.text)
+
+        // 3. ACTION_SEND_MULTIPLE + application/zip
+        val sendMultiZipIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "application/zip"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(zipUri))
+        }
+        val multiPayload = ShareIntentExtractor.extract(ctx, sendMultiZipIntent) as IncomingSharePayload.Text
+        assertTrue(multiPayload.isFromWechatZip)
+        assertEquals(payload.text, multiPayload.text)
+
+        // 4. Parse native `·昵称` / `年月日 时:分` / 正文 + `[图片] 文件名`
+        val parsed = WechatShareTextParser.parse(payload.text, payload.subject)
+        assertEquals(ShareParseConfidence.AMBIGUOUS, parsed.confidence)
+        assertTrue("Native WeChat TXT must always require user to pick 'Me'", parsed.needsSpeakerRolePick)
+        assertEquals(listOf("林夏", "阿明"), parsed.detectedSpeakers)
+        assertEquals(4, parsed.turns.size)
+        assertTrue(parsed.turns.all { it.speaker == Speaker.UNKNOWN && it.needsConfirmation })
+
+        assertEquals("林夏", parsed.turns[0].sourceSpeakerName)
+        assertEquals("2026年12月21日 20:15", parsed.turns[0].sourceTimestamp)
+        assertEquals("刚开完会，手机一直静音\n刚看到你消息", parsed.turns[0].text)
+
+        assertEquals("阿明", parsed.turns[1].sourceSpeakerName)
+        assertEquals("2026年12月21日 20:16", parsed.turns[1].sourceTimestamp)
+
+        assertTrue("Media placeholder `[图片] 照片_01.jpg` must map to image turn", parsed.turns[2].isImagePlaceholder)
+        assertEquals("[图片]", parsed.turns[2].text)
+        assertEquals("林夏", parsed.turns[2].sourceSpeakerName)
+
+        // 5. User picks "阿明" as self -> batch maps all bubbles + infers counterpart header
+        val (resolvedTurns, inferredHeader) = WechatShareTextParser.assignSelfSpeaker(
+            turns = parsed.turns,
+            selfSpeakerName = "阿明",
+            currentHeaderTitle = parsed.detectedHeaderTitle,
+            isLikelyGroupChat = parsed.isLikelyGroupChat,
+        )
+        assertEquals("林夏", inferredHeader)
+        assertEquals(Speaker.OTHER, resolvedTurns[0].speaker)
+        assertEquals(Speaker.ME, resolvedTurns[1].speaker)
+        assertEquals(Speaker.OTHER, resolvedTurns[2].speaker)
+        assertTrue(resolvedTurns[2].isImagePlaceholder)
+        assertEquals(Speaker.OTHER, resolvedTurns[3].speaker)
+        assertTrue(resolvedTurns.none { it.needsConfirmation || it.speaker == Speaker.UNKNOWN })
+
+        // 6. Verify GBK-encoded TXT body + nickname "A" still forces explicit self-pick
+        val gbkBodyTxt = """
+            ·A
+            2026年12月22日 09:05
+            早上好，资料我发你了
+
+            ·林夏
+            2026年12月22日 09:08
+            收到，辛苦啦
+        """.trimIndent()
+        val gbkBodyZip = buildZipBytes(
+            charset = gbk,
+            entries = listOf("聊天记录.txt" to gbkBodyTxt.toByteArray(gbk)),
+        )
+        val gbkExtract = WechatZipArchiveExtractor.extractFromBytes(gbkBodyZip) as ZipExtractResult.Success
+        val gbkParsed = WechatShareTextParser.parse(gbkExtract.text, gbkExtract.suggestedSubject)
+        assertTrue("Nickname 'A' in native TXT must not bypass user role pick", gbkParsed.needsSpeakerRolePick)
+        assertEquals(listOf("A", "林夏"), gbkParsed.detectedSpeakers)
+        assertEquals("早上好，资料我发你了", gbkParsed.turns[0].text)
+    }
+
+    @Test
+    fun enforcesZipBombAndSecurityLimitsOnWechatZipArchive() {
+        val ctx = RuntimeEnvironment.getApplication()
+        Robolectric.buildContentProvider(InMemoryTextContentProvider::class.java)
+            .create("app.zhiwei.chatreview.testshare")
+
+        // 1. file:// scheme must be rejected for ZIP intents
+        val fileZipIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/zip"
+            putExtra(Intent.EXTRA_STREAM, Uri.parse("file:///sdcard/chat.zip"))
+        }
+        val fileBlocked = ShareIntentExtractor.extract(ctx, fileZipIntent)
+        assertTrue("file:// ZIP URI must be rejected", fileBlocked is IncomingSharePayload.Error)
+
+        // 2. Entry count bomb (> MAX_ZIP_ENTRIES) must be blocked
+        val manyEntries = (1..(WechatZipArchiveExtractor.MAX_ZIP_ENTRIES + 8)).map { idx ->
+            "img_$idx.jpg" to byteArrayOf(1, 2, 3)
+        }
+        val entryBombZip = buildZipBytes(StandardCharsets.UTF_8, manyEntries)
+        val entryBombRes = WechatZipArchiveExtractor.extractFromBytes(entryBombZip)
+        assertTrue("Excessive entry count must fail", entryBombRes is ZipExtractResult.Error)
+
+        // 3. TXT decompression zip bomb (> MAX_TXT_UNCOMPRESSED_BYTES) must be blocked
+        val hugeZeroTxt = ByteArray(WechatZipArchiveExtractor.MAX_TXT_UNCOMPRESSED_BYTES + 65_536) { 'A'.code.toByte() }
+        val txtBombZip = buildZipBytes(StandardCharsets.UTF_8, listOf("聊天记录.txt" to hugeZeroTxt))
+        assertTrue("Compressed zip bomb should be tiny compared to payload", txtBombZip.size < 32_768)
+        val txtBombRes = WechatZipArchiveExtractor.extractFromBytes(txtBombZip)
+        assertTrue("TXT zip bomb must be rejected", txtBombRes is ZipExtractResult.Error)
+
+        // 4. ZIP with attachments only (no .txt) returns clear error
+        val noTxtZip = buildZipBytes(StandardCharsets.UTF_8, listOf("photo.jpg" to byteArrayOf(0xFF.toByte(), 0xD8.toByte())))
+        val noTxtRes = WechatZipArchiveExtractor.extractFromBytes(noTxtZip)
+        assertTrue("ZIP without .txt must return Error", noTxtRes is ZipExtractResult.Error)
+
+        // 5. application/octet-stream with non-ZIP binary bytes returns Error; plain text succeeds
+        InMemoryTextContentProvider.files["random.bin"] = byteArrayOf(0x00, 0x01, 0x02, 0x7F, 0x00, 0x09)
+        val binIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_STREAM, Uri.parse("content://app.zhiwei.chatreview.testshare/random.bin"))
+        }
+        assertTrue(ShareIntentExtractor.extract(ctx, binIntent) is IncomingSharePayload.Error)
+
+        InMemoryTextContentProvider.files["plain.dat"] = "我：hello\n对方：hi".toByteArray(StandardCharsets.UTF_8)
+        val plainOctetIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_STREAM, Uri.parse("content://app.zhiwei.chatreview.testshare/plain.dat"))
+        }
+        val plainRes = ShareIntentExtractor.extract(ctx, plainOctetIntent) as IncomingSharePayload.Text
+        assertFalse(plainRes.isFromWechatZip)
+        assertEquals("我：hello\n对方：hi", plainRes.text)
+    }
+
+    private fun buildZipBytes(
+        charset: Charset,
+        entries: List<Pair<String, ByteArray>>,
+    ): ByteArray {
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos, charset).use { zos ->
+            for ((name, data) in entries) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(data)
+                zos.closeEntry()
+            }
+        }
+        return baos.toByteArray()
     }
 
     class InMemoryTextContentProvider : ContentProvider() {

@@ -138,6 +138,8 @@ class MainActivity : ComponentActivity() {
                     rawText = payload.text,
                     subject = payload.subject,
                     wasTruncated = payload.wasTruncated,
+                    isFromWechatZip = payload.isFromWechatZip,
+                    ignoredAttachmentCount = payload.ignoredAttachmentCount,
                 )
                 is IncomingSharePayload.Error -> viewModel.importShareError(payload.message)
                 null -> Unit

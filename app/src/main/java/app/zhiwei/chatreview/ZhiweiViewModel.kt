@@ -357,6 +357,8 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
         rawText: String,
         subject: String? = null,
         wasTruncated: Boolean = false,
+        isFromWechatZip: Boolean = false,
+        ignoredAttachmentCount: Int = 0,
     ) {
         val parsed = WechatShareTextParser.parse(rawText = rawText, subject = subject)
         if (parsed.turns.isEmpty()) {
@@ -367,8 +369,15 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
             }
             return
         }
-        val summaryWithNote = if (wasTruncated) {
-            "${parsed.parseSummary}（内容较长，已安全截取前段）"
+        val notes = mutableListOf<String>()
+        if (isFromWechatZip && ignoredAttachmentCount > 0) {
+            notes.add("已忽略 $ignoredAttachmentCount 个附件")
+        }
+        if (wasTruncated) {
+            notes.add("内容较长，已安全截取前段")
+        }
+        val summaryWithNote = if (notes.isNotEmpty()) {
+            "${parsed.parseSummary}（${notes.joinToString("，")}）"
         } else {
             parsed.parseSummary
         }

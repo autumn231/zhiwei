@@ -228,7 +228,7 @@ fun ImportScreen(
 
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "支持微信合并转发文本，或在相册里「分享到知微」",
+                        text = "支持微信转发聊天记录，或在相册里「分享到知微」",
                         style = MaterialTheme.typography.labelSmall,
                         color = ZhiweiPalette.StoneMuted,
                         textAlign = TextAlign.Center,
