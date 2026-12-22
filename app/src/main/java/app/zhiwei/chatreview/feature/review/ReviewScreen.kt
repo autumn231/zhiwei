@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,12 +63,14 @@ import androidx.compose.ui.unit.dp
 import app.zhiwei.chatreview.core.model.DialogueTurn
 import app.zhiwei.chatreview.core.model.FilteredOcrItem
 import app.zhiwei.chatreview.core.model.Speaker
+import app.zhiwei.chatreview.core.share.ShareParseConfidence
 import app.zhiwei.chatreview.ui.components.PaperCard
 import app.zhiwei.chatreview.ui.components.StepProgressIndicator
 import app.zhiwei.chatreview.ui.components.ZhiweiTopBar
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReviewScreen(
     turns: List<DialogueTurn>,
@@ -86,6 +90,16 @@ fun ReviewScreen(
     onRestoreFilteredItem: (itemId: String) -> Unit,
     onStartAnalysis: () -> Unit,
     modifier: Modifier = Modifier,
+    rawSharedText: String? = null,
+    shareParseConfidence: ShareParseConfidence? = null,
+    shareParseSummary: String? = null,
+    shareFallbackReason: String? = null,
+    pendingSpeakerCandidates: List<String> = emptyList(),
+    showRawShareTextEditor: Boolean = false,
+    onAssignSelfSpeaker: (String) -> Unit = {},
+    onAssignSingleSpeakerAsOther: (String) -> Unit = {},
+    onToggleRawShareTextEditor: (Boolean) -> Unit = {},
+    onReparseRawSharedText: (String) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -97,6 +111,16 @@ fun ReviewScreen(
     val unconfirmedIndices = remember(turns) {
         turns.mapIndexedNotNull { idx, t -> if (t.needsConfirmation || t.speaker == Speaker.UNKNOWN) idx else null }
     }
+    val leadingLazyItemsCount =
+        (if (pendingSpeakerCandidates.isNotEmpty()) 1 else 0) +
+            (if (rawSharedText != null) 1 else 0) +
+            (if (filteredItems.isNotEmpty()) 1 else 0)
+    val firstUnconfirmedLazyIndex = if (pendingSpeakerCandidates.isNotEmpty()) {
+        0
+    } else {
+        unconfirmedIndices.firstOrNull()?.let { it + leadingLazyItemsCount } ?: 0
+    }
+    var rawTextDraft by remember(rawSharedText) { mutableStateOf(rawSharedText.orEmpty()) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -241,7 +265,7 @@ fun ReviewScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .clickable {
-                                        scope.launch { listState.animateScrollToItem(unconfirmedIndices.first()) }
+                                        scope.launch { listState.animateScrollToItem(firstUnconfirmedLazyIndex) }
                                     }
                                     .padding(top = 2.dp),
                             ) {
@@ -272,7 +296,7 @@ fun ReviewScreen(
                     Button(
                         onClick = {
                             if (unconfirmedIndices.isNotEmpty()) {
-                                scope.launch { listState.animateScrollToItem(unconfirmedIndices.first()) }
+                                scope.launch { listState.animateScrollToItem(firstUnconfirmedLazyIndex) }
                             } else {
                                 onStartAnalysis()
                             }
@@ -316,6 +340,38 @@ fun ReviewScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (pendingSpeakerCandidates.isNotEmpty()) {
+                item(key = "speaker_role_picker_card") {
+                    SpeakerRolePickerCard(
+                        candidates = pendingSpeakerCandidates,
+                        onSelectSelf = onAssignSelfSpeaker,
+                        onSelectSingleOther = onAssignSingleSpeakerAsOther,
+                    )
+                }
+            }
+
+            if (rawSharedText != null) {
+                item(key = "shared_text_fallback_panel") {
+                    if (showRawShareTextEditor) {
+                        DegradedRawTextEditorCard(
+                            isDegraded = shareParseConfidence == ShareParseConfidence.DEGRADED,
+                            reason = shareFallbackReason,
+                            draftText = rawTextDraft,
+                            onDraftChange = { rawTextDraft = it },
+                            onReparse = { onReparseRawSharedText(rawTextDraft) },
+                            onCollapse = { onToggleRawShareTextEditor(false) },
+                        )
+                    } else {
+                        SharedTextSummaryBar(
+                            summary = shareParseSummary ?: "已解析分享文本",
+                            isAmbiguous = shareParseConfidence == ShareParseConfidence.AMBIGUOUS ||
+                                shareParseConfidence == ShareParseConfidence.DEGRADED,
+                            onEditRawText = { onToggleRawShareTextEditor(true) },
+                        )
+                    }
+                }
+            }
+
             if (filteredItems.isNotEmpty()) {
                 item(key = "filtered_capsule") {
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -690,14 +746,27 @@ private fun ChatTurnBubble(
     onClickBubble: () -> Unit,
 ) {
     val isMe = turn.speaker == Speaker.ME
+    val metaLabel = buildString {
+        append(if (isMe) "我" else "对方")
+        if (!turn.sourceSpeakerName.isNullOrBlank()) {
+            append(" · ")
+            append(turn.sourceSpeakerName)
+        }
+        if (!turn.sourceTimestamp.isNullOrBlank()) {
+            append(" · ")
+            append(turn.sourceTimestamp)
+        }
+    }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isMe) Alignment.End else Alignment.Start,
     ) {
         Text(
-            text = if (isMe) "我" else "对方",
+            text = metaLabel,
             style = MaterialTheme.typography.labelSmall,
             color = ZhiweiPalette.StoneMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .clip(RoundedCornerShape(6.dp))
                 .clickable(onClick = onToggleSpeaker)
@@ -846,11 +915,247 @@ private fun PendingConfirmationBubbleCard(
                 }
             }
             Spacer(Modifier.height(10.dp))
+            if (!turn.sourceTimestamp.isNullOrBlank()) {
+                Text(
+                    text = turn.sourceTimestamp,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ZhiweiPalette.StoneMuted,
+                )
+                Spacer(Modifier.height(4.dp))
+            }
             Text(
                 text = turn.text,
                 style = MaterialTheme.typography.bodyMedium,
                 color = ZhiweiPalette.CharcoalInk,
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpeakerRolePickerCard(
+    candidates: List<String>,
+    onSelectSelf: (String) -> Unit,
+    onSelectSingleOther: (String) -> Unit,
+) {
+    PaperCard(
+        containerColor = ZhiweiPalette.IvoryCard,
+        borderColor = ZhiweiPalette.TerracottaRisk.copy(alpha = 0.55f),
+        cornerRadius = 16.dp,
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            if (candidates.size >= 2) {
+                Text(
+                    text = "识别到 ${candidates.size} 位发言人 · 哪位是你本人？",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = ZhiweiPalette.CharcoalInk,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "点一下即可批量映射全部气泡，另一方自动归为「对方」。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ZhiweiPalette.WarmGraphite,
+                )
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    candidates.forEach { name ->
+                        Surface(
+                            onClick = { onSelectSelf(name) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = ZhiweiPalette.CeladonContainer,
+                            border = BorderStroke(1.dp, ZhiweiPalette.SagePrimary),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = "「$name」是我",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = ZhiweiPalette.OnCeladonContainer,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (candidates.size == 1) {
+                val onlyName = candidates.first()
+                Text(
+                    text = "仅识别到 1 位发言人「$onlyName」",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = ZhiweiPalette.CharcoalInk,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "请先确认这位发言人身份，也可点下方编辑原文补充另一方。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ZhiweiPalette.WarmGraphite,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        onClick = { onSelectSingleOther(onlyName) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = ZhiweiPalette.TerracottaRisk,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                text = "这是对方",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = ZhiweiPalette.OnSagePrimary,
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = { onSelectSelf(onlyName) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = ZhiweiPalette.IvoryCard,
+                        border = BorderStroke(1.dp, ZhiweiPalette.SagePrimary),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                text = "这是我",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = ZhiweiPalette.SagePrimary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SharedTextSummaryBar(
+    summary: String,
+    isAmbiguous: Boolean,
+    onEditRawText: () -> Unit,
+) {
+    PaperCard(
+        containerColor = if (isAmbiguous) ZhiweiPalette.OatContainer else ZhiweiPalette.LinenLow,
+        borderColor = if (isAmbiguous) ZhiweiPalette.TerracottaRisk.copy(alpha = 0.35f) else ZhiweiPalette.InkOutline,
+        cornerRadius = 12.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = ZhiweiPalette.WarmGraphite,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            TextButton(
+                onClick = onEditRawText,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text(
+                    text = "编辑原文",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ZhiweiPalette.SagePrimary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DegradedRawTextEditorCard(
+    isDegraded: Boolean,
+    reason: String?,
+    draftText: String,
+    onDraftChange: (String) -> Unit,
+    onReparse: () -> Unit,
+    onCollapse: () -> Unit,
+) {
+    PaperCard(
+        containerColor = ZhiweiPalette.IvoryCard,
+        borderColor = if (isDegraded) ZhiweiPalette.TerracottaRisk.copy(alpha = 0.6f) else ZhiweiPalette.InkStrongOutline,
+        cornerRadius = 16.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .padding(14.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = if (isDegraded) ZhiweiPalette.TerracottaContainer else ZhiweiPalette.OatContainer,
+            ) {
+                Text(
+                    text = if (isDegraded) "格式未完全识别 · 已降级为可编辑文本" else "原始转发文本 · 可编辑重解析",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (isDegraded) ZhiweiPalette.OnTerracottaContainer else ZhiweiPalette.CharcoalInk,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = reason ?: "每行可用「我：」「对方：」标注说话人后重新解析，或收起原文直接在下方逐条确认说话人。",
+                style = MaterialTheme.typography.bodySmall,
+                color = ZhiweiPalette.WarmGraphite,
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = draftText,
+                onValueChange = onDraftChange,
+                label = { Text("转发原文（可直接编辑）") },
+                placeholder = { Text("我：周末有空吗？\n对方：有呀，下午比较空") },
+                minLines = 4,
+                maxLines = 8,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    onClick = onReparse,
+                    enabled = draftText.isNotBlank(),
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ZhiweiPalette.SagePrimary,
+                        contentColor = ZhiweiPalette.OnSagePrimary,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text("重新解析为气泡", style = MaterialTheme.typography.labelLarge)
+                }
+                TextButton(
+                    onClick = onCollapse,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text("收起原文", color = ZhiweiPalette.WarmGraphite)
+                }
+            }
         }
     }
 }

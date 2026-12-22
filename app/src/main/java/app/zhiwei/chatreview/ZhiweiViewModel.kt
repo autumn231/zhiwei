@@ -33,9 +33,11 @@ import app.zhiwei.chatreview.core.ocr.ContactMatcher
 import app.zhiwei.chatreview.core.ocr.WechatOcrPipeline
 import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
 import app.zhiwei.chatreview.core.share.ResultShareGifRenderer
+import app.zhiwei.chatreview.core.share.ShareParseConfidence
 import app.zhiwei.chatreview.core.share.TrendShareGifRenderer
 import app.zhiwei.chatreview.core.share.TrendShareModelBuilder
 import app.zhiwei.chatreview.core.share.TrendSharePngRenderer
+import app.zhiwei.chatreview.core.share.WechatShareTextParser
 import app.zhiwei.chatreview.core.storage.ArchiveRepository
 import app.zhiwei.chatreview.core.storage.SettingsStore
 import app.zhiwei.chatreview.core.storage.SharedPrefsSettingsStore
@@ -92,6 +94,13 @@ data class ZhiweiUiState(
     val filteredOcrItems: List<FilteredOcrItem> = emptyList(),
     val detectedHeaderTitle: String? = null,
     val isLikelyGroupChat: Boolean = false,
+    val rawSharedText: String? = null,
+    val shareParseConfidence: ShareParseConfidence? = null,
+    val shareParseSummary: String? = null,
+    val shareFallbackReason: String? = null,
+    val pendingSpeakerCandidates: List<String> = emptyList(),
+    val initialPendingSpeakerCandidates: List<String> = emptyList(),
+    val showRawShareTextEditor: Boolean = false,
 
     // Active result
     val inferenceOutput: InferenceOutput? = null,
@@ -268,6 +277,13 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
                 filteredOcrItems = emptyList(),
                 detectedHeaderTitle = null,
                 isLikelyGroupChat = false,
+                rawSharedText = null,
+                shareParseConfidence = null,
+                shareParseSummary = null,
+                shareFallbackReason = null,
+                pendingSpeakerCandidates = emptyList(),
+                initialPendingSpeakerCandidates = emptyList(),
+                showRawShareTextEditor = false,
                 inferenceOutput = null,
                 conclusion = null,
                 showArchiveSheet = false,
@@ -308,6 +324,13 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
                         filteredOcrItems = seg.filteredItems,
                         detectedHeaderTitle = seg.detectedHeaderTitle,
                         isLikelyGroupChat = seg.isLikelyGroupChat,
+                        rawSharedText = null,
+                        shareParseConfidence = null,
+                        shareParseSummary = null,
+                        shareFallbackReason = null,
+                        pendingSpeakerCandidates = emptyList(),
+                        initialPendingSpeakerCandidates = emptyList(),
+                        showRawShareTextEditor = false,
                         isCurrentResultArchived = false,
                         archivedContactId = null,
                         archivedToastText = null,
@@ -327,19 +350,43 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun importPastedText(raw: String) {
-        val parsed = DialogueParser.parseText(raw)
-        if (parsed.isEmpty()) {
-            _uiState.update { it.copy(errorBanner = "未解析出有效对话内容，请输入至少一条消息。") }
+        importSharedText(rawText = raw, subject = null, wasTruncated = false)
+    }
+
+    fun importSharedText(
+        rawText: String,
+        subject: String? = null,
+        wasTruncated: Boolean = false,
+    ) {
+        val parsed = WechatShareTextParser.parse(rawText = rawText, subject = subject)
+        if (parsed.turns.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    errorBanner = parsed.fallbackReason ?: "未解析出有效对话内容，请输入至少一条消息。",
+                )
+            }
             return
+        }
+        val summaryWithNote = if (wasTruncated) {
+            "${parsed.parseSummary}（内容较长，已安全截取前段）"
+        } else {
+            parsed.parseSummary
         }
         _uiState.update {
             it.copy(
                 errorBanner = null,
-                reviewTurns = parsed,
-                initialReviewTurns = parsed,
-                filteredOcrItems = emptyList(),
-                detectedHeaderTitle = null,
-                isLikelyGroupChat = false,
+                reviewTurns = parsed.turns,
+                initialReviewTurns = parsed.turns,
+                filteredOcrItems = parsed.filteredItems,
+                detectedHeaderTitle = parsed.detectedHeaderTitle,
+                isLikelyGroupChat = parsed.isLikelyGroupChat,
+                rawSharedText = parsed.rawText,
+                shareParseConfidence = parsed.confidence,
+                shareParseSummary = summaryWithNote,
+                shareFallbackReason = parsed.fallbackReason,
+                pendingSpeakerCandidates = parsed.detectedSpeakers,
+                initialPendingSpeakerCandidates = parsed.detectedSpeakers,
+                showRawShareTextEditor = parsed.confidence == ShareParseConfidence.DEGRADED,
                 isCurrentResultArchived = false,
                 archivedContactId = null,
                 archivedToastText = null,
@@ -348,8 +395,107 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun importShareError(message: String) {
+        _uiState.update { it.copy(errorBanner = message) }
+    }
+
+    fun assignSelfSpeaker(speakerName: String) {
+        _uiState.update { state ->
+            val (updatedTurns, inferredHeader) = WechatShareTextParser.assignSelfSpeaker(
+                turns = state.reviewTurns,
+                selfSpeakerName = speakerName,
+                currentHeaderTitle = state.detectedHeaderTitle,
+                isLikelyGroupChat = state.isLikelyGroupChat,
+            )
+            val remainingUnconfirmed = updatedTurns.count { it.needsConfirmation || it.speaker == Speaker.UNKNOWN }
+            val nextConfidence = if (remainingUnconfirmed == 0) {
+                ShareParseConfidence.HIGH
+            } else {
+                ShareParseConfidence.AMBIGUOUS
+            }
+            val nextSummary = if (remainingUnconfirmed == 0) {
+                "已将「$speakerName」设为我，共 ${updatedTurns.size} 条气泡"
+            } else {
+                "已将「$speakerName」设为我，还有 $remainingUnconfirmed 条待确认"
+            }
+            state.copy(
+                reviewTurns = updatedTurns,
+                detectedHeaderTitle = inferredHeader,
+                pendingSpeakerCandidates = emptyList(),
+                shareParseConfidence = nextConfidence,
+                shareParseSummary = nextSummary,
+            )
+        }
+    }
+
+    fun assignSingleSpeakerAsOther(speakerName: String) {
+        _uiState.update { state ->
+            val updatedTurns = state.reviewTurns.map { turn ->
+                if (turn.sourceSpeakerName == speakerName) {
+                    turn.copy(
+                        speaker = Speaker.OTHER,
+                        needsConfirmation = false,
+                        confirmationHint = null,
+                    )
+                } else {
+                    turn
+                }
+            }
+            val inferredHeader = if (state.detectedHeaderTitle.isNullOrBlank() && !state.isLikelyGroupChat) {
+                speakerName
+            } else {
+                state.detectedHeaderTitle
+            }
+            val remainingUnconfirmed = updatedTurns.count { it.needsConfirmation || it.speaker == Speaker.UNKNOWN }
+            state.copy(
+                reviewTurns = updatedTurns,
+                detectedHeaderTitle = inferredHeader,
+                pendingSpeakerCandidates = emptyList(),
+                shareParseConfidence = if (remainingUnconfirmed == 0) ShareParseConfidence.HIGH else ShareParseConfidence.AMBIGUOUS,
+                shareParseSummary = "已将「$speakerName」设为对方，共 ${updatedTurns.size} 条气泡",
+            )
+        }
+    }
+
+    fun toggleRawShareTextEditor(visible: Boolean) {
+        _uiState.update { it.copy(showRawShareTextEditor = visible) }
+    }
+
+    fun reparseRawSharedText(editedText: String) {
+        val parsed = WechatShareTextParser.parse(rawText = editedText)
+        if (parsed.turns.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    rawSharedText = editedText,
+                    shareFallbackReason = "未解析出有效对话内容，请检查文本后重试。",
+                    showRawShareTextEditor = true,
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                reviewTurns = parsed.turns,
+                filteredOcrItems = parsed.filteredItems,
+                detectedHeaderTitle = parsed.detectedHeaderTitle ?: it.detectedHeaderTitle,
+                isLikelyGroupChat = parsed.isLikelyGroupChat,
+                rawSharedText = parsed.rawText,
+                shareParseConfidence = parsed.confidence,
+                shareParseSummary = parsed.parseSummary,
+                shareFallbackReason = parsed.fallbackReason,
+                pendingSpeakerCandidates = parsed.detectedSpeakers,
+                showRawShareTextEditor = parsed.confidence == ShareParseConfidence.DEGRADED,
+            )
+        }
+    }
+
     fun resetReviewTurns() {
-        _uiState.update { it.copy(reviewTurns = it.initialReviewTurns) }
+        _uiState.update {
+            it.copy(
+                reviewTurns = it.initialReviewTurns,
+                pendingSpeakerCandidates = it.initialPendingSpeakerCandidates,
+            )
+        }
     }
 
     fun flipAllSpeakers() {

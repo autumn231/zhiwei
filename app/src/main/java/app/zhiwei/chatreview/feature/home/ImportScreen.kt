@@ -228,7 +228,7 @@ fun ImportScreen(
 
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "也支持在微信或相册中直接「分享到知微」",
+                        text = "支持微信合并转发文本，或在相册里「分享到知微」",
                         style = MaterialTheme.typography.labelSmall,
                         color = ZhiweiPalette.StoneMuted,
                         textAlign = TextAlign.Center,
@@ -353,7 +353,7 @@ fun ImportScreen(
             text = {
                 Column(modifier = Modifier.imePadding()) {
                     Text(
-                        text = "每行一条，用「我：」「对方：」区分说话人；未加前缀的行会进入气泡核对页调整。",
+                        text = "支持粘贴微信合并转发记录，或每行用「我：」「对方：」区分说话人；未识别的格式会自动进入核对页确认。",
                         style = MaterialTheme.typography.bodySmall,
                         color = ZhiweiPalette.WarmGraphite,
                     )

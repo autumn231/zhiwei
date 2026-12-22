@@ -31,6 +31,8 @@ import app.zhiwei.chatreview.core.dialogue.DialogueParser
 import app.zhiwei.chatreview.core.model.InferenceOutput
 import app.zhiwei.chatreview.core.model.ReviewConclusion
 import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
+import app.zhiwei.chatreview.core.share.IncomingSharePayload
+import app.zhiwei.chatreview.core.share.ShareIntentExtractor
 import app.zhiwei.chatreview.feature.contacts.ContactDetailScreen
 import app.zhiwei.chatreview.feature.contacts.ContactsScreen
 import app.zhiwei.chatreview.feature.contacts.TrendSharePreviewScreen
@@ -94,7 +96,9 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
 
-        handleShareIntent(intent)
+        if (savedInstanceState == null) {
+            handleShareIntent(intent)
+        }
 
         setContent {
             ZhiweiTheme {
@@ -115,23 +119,28 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleShareIntent(intent)
     }
 
     private fun handleShareIntent(intent: Intent?) {
         if (intent == null) return
-        when (intent.action) {
-            Intent.ACTION_SEND -> {
-                if (intent.type?.startsWith("image/") == true) {
-                    val uri = getParcelableExtraCompat(intent, Intent.EXTRA_STREAM)
-                    if (uri != null) viewModel.importScreenshots(listOf(uri))
-                }
+        val action = intent.action ?: return
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+
+        lifecycleScope.launch {
+            val payload = withContext(Dispatchers.IO) {
+                ShareIntentExtractor.extract(applicationContext, intent)
             }
-            Intent.ACTION_SEND_MULTIPLE -> {
-                if (intent.type?.startsWith("image/") == true) {
-                    val uris = getParcelableArrayListExtraCompat(intent, Intent.EXTRA_STREAM)
-                    if (!uris.isNullOrEmpty()) viewModel.importScreenshots(uris)
-                }
+            when (payload) {
+                is IncomingSharePayload.Images -> viewModel.importScreenshots(payload.uris)
+                is IncomingSharePayload.Text -> viewModel.importSharedText(
+                    rawText = payload.text,
+                    subject = payload.subject,
+                    wasTruncated = payload.wasTruncated,
+                )
+                is IncomingSharePayload.Error -> viewModel.importShareError(payload.message)
+                null -> Unit
             }
         }
     }
@@ -272,22 +281,6 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "无法拉起系统安装器：${ex.message}", Toast.LENGTH_LONG).show()
         }
     }
-
-    @Suppress("DEPRECATION")
-    private fun getParcelableExtraCompat(intent: Intent, name: String): Uri? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(name, Uri::class.java)
-        } else {
-            intent.getParcelableExtra(name)
-        }
-
-    @Suppress("DEPRECATION")
-    private fun getParcelableArrayListExtraCompat(intent: Intent, name: String): ArrayList<Uri>? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableArrayListExtra(name, Uri::class.java)
-        } else {
-            intent.getParcelableArrayListExtra(name)
-        }
 }
 
 @Composable
@@ -349,6 +342,16 @@ private fun ZhiweiAppHost(
                 onAddTurn = viewModel::addTurn,
                 onRestoreFilteredItem = viewModel::restoreFilteredItem,
                 onStartAnalysis = viewModel::startAnalysis,
+                rawSharedText = uiState.rawSharedText,
+                shareParseConfidence = uiState.shareParseConfidence,
+                shareParseSummary = uiState.shareParseSummary,
+                shareFallbackReason = uiState.shareFallbackReason,
+                pendingSpeakerCandidates = uiState.pendingSpeakerCandidates,
+                showRawShareTextEditor = uiState.showRawShareTextEditor,
+                onAssignSelfSpeaker = viewModel::assignSelfSpeaker,
+                onAssignSingleSpeakerAsOther = viewModel::assignSingleSpeakerAsOther,
+                onToggleRawShareTextEditor = viewModel::toggleRawShareTextEditor,
+                onReparseRawSharedText = viewModel::reparseRawSharedText,
             )
         }
 

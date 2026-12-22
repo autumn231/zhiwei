@@ -29,6 +29,8 @@ data class DialogueTurn(
     val needsConfirmation: Boolean = false,
     val confirmationHint: String? = null,
     val imagePageIndex: Int = 0,
+    val sourceSpeakerName: String? = null,
+    val sourceTimestamp: String? = null,
 )
 
 data class FilteredOcrItem(

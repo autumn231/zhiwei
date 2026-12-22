@@ -33,8 +33,10 @@ import app.zhiwei.chatreview.core.ocr.PpOcrV6Engine
 import app.zhiwei.chatreview.core.ocr.WechatOcrPipeline
 import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
 import app.zhiwei.chatreview.core.share.ResultShareGifRenderer
+import app.zhiwei.chatreview.core.share.ShareParseConfidence
 import app.zhiwei.chatreview.core.share.TrendShareGifRenderer
 import app.zhiwei.chatreview.core.share.TrendShareModelBuilder
+import app.zhiwei.chatreview.core.share.WechatShareTextParser
 import app.zhiwei.chatreview.core.storage.SqlCipherArchiveRepository
 import app.zhiwei.chatreview.feature.settings.AppUpdateManager
 import app.zhiwei.chatreview.feature.settings.UpdateLinks
@@ -275,6 +277,107 @@ class ZhiweiOnDeviceVerificationTest {
                 resultMs,
             ),
         )
+    }
+
+    @Test
+    fun verifyWechatTextShareIntentFilterAndParsingEndToEndOnArm64() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val pm = ctx.packageManager
+
+        // 1. Verify ACTION_SEND & ACTION_SEND_MULTIPLE text/* intent filters resolve to MainActivity
+        val sendText = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            `package` = ctx.packageName
+        }
+        val sendMultiText = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "text/plain"
+            `package` = ctx.packageName
+        }
+        val sendImage = Intent(Intent.ACTION_SEND).apply {
+            type = "image/*"
+            `package` = ctx.packageName
+        }
+        assertTrue(
+            "ACTION_SEND text/plain must resolve to MainActivity",
+            pm.queryIntentActivities(sendText, PackageManager.MATCH_DEFAULT_ONLY)
+                .any { it.activityInfo.name.endsWith("MainActivity") },
+        )
+        assertTrue(
+            "ACTION_SEND_MULTIPLE text/plain must resolve to MainActivity",
+            pm.queryIntentActivities(sendMultiText, PackageManager.MATCH_DEFAULT_ONLY)
+                .any { it.activityInfo.name.endsWith("MainActivity") },
+        )
+        assertTrue(
+            "ACTION_SEND image/* must remain intact",
+            pm.queryIntentActivities(sendImage, PackageManager.MATCH_DEFAULT_ONLY)
+                .any { it.activityInfo.name.endsWith("MainActivity") },
+        )
+
+        // 2. End-to-end WeChat merged-forward parse -> self speaker mapping -> ONNX W4 scoring -> ConclusionRuleEngine
+        val forwarded = """
+            林夏和阿明的聊天记录
+            —————  2026-12-22  —————
+
+            林夏  20:15
+            刚开完会，手机一直静音
+
+            阿明  20:16
+            没事，你先喘口气，晚饭吃了吗？
+
+            林夏  20:18
+            还没，一会儿楼下买点。周末那个插画展还开吗？
+
+            阿明  20:19
+            开的，想去的话我提前帮你预约，下午三点左右方便吗？
+
+            林夏  20:20
+            好呀，三点半挺合适，晚点我也找找附近安静点的地方吃饭
+        """.trimIndent()
+
+        val parsed = WechatShareTextParser.parse(forwarded)
+        assertEquals(ShareParseConfidence.AMBIGUOUS, parsed.confidence)
+        assertEquals(listOf("林夏", "阿明"), parsed.detectedSpeakers)
+        assertEquals(5, parsed.turns.size)
+
+        val (resolvedTurns, inferredHeader) = WechatShareTextParser.assignSelfSpeaker(
+            turns = parsed.turns,
+            selfSpeakerName = "阿明",
+            currentHeaderTitle = parsed.detectedHeaderTitle,
+            isLikelyGroupChat = parsed.isLikelyGroupChat,
+        )
+        assertEquals("林夏", inferredHeader)
+        assertTrue(resolvedTurns.none { it.needsConfirmation || it.speaker == Speaker.UNKNOWN })
+
+        val engine = OnnxInferenceEngine(ctx)
+        try {
+            val out = engine.infer(resolvedTurns)
+            val conclusion = ConclusionRuleEngine.evaluate(out, resolvedTurns)
+            assertTrue("Score must be finite in [0, 100], got ${out.engagementScore}", out.engagementScore in 0f..100f)
+            assertEquals(5, out.turnCount)
+            assertEquals(3, out.otherTurnCount)
+            assertTrue("Conclusion headline must not be blank", conclusion.headline.isNotBlank())
+
+            // 3. Degraded fallback check
+            val degraded = WechatShareTextParser.parse("今天开会挺久\n晚点再聊\n好的早点休息")
+            assertEquals(ShareParseConfidence.DEGRADED, degraded.confidence)
+            assertEquals(3, degraded.turns.size)
+            assertTrue(degraded.turns.all { it.speaker == Speaker.UNKNOWN && it.needsConfirmation })
+
+            Log.i(
+                TAG,
+                String.format(
+                    Locale.US,
+                    "V12_SHARE_GATE=PASSED resolvedHeader=%s turns=%d score=%.2f pattern=%s degradedTurns=%d",
+                    inferredHeader,
+                    resolvedTurns.size,
+                    out.engagementScore,
+                    conclusion.pattern.name,
+                    degraded.turns.size,
+                ),
+            )
+        } finally {
+            engine.close()
+        }
     }
 
     @Test

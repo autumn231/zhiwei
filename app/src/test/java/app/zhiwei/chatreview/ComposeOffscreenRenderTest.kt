@@ -39,6 +39,7 @@ import app.zhiwei.chatreview.core.model.StorageMode
 import app.zhiwei.chatreview.core.ocr.ContactMatchStrength
 import app.zhiwei.chatreview.core.ocr.ContactMatchSuggestion
 import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
+import app.zhiwei.chatreview.core.share.ShareParseConfidence
 import app.zhiwei.chatreview.core.share.TrendShareModelBuilder
 import app.zhiwei.chatreview.core.share.TrendSharePngRenderer
 import app.zhiwei.chatreview.core.storage.UserSettings
@@ -606,5 +607,104 @@ class ComposeOffscreenRenderTest {
         composeRule.onNodeWithText("DeepSeek").assertIsDisplayed()
         composeRule.onNodeWithText("清除已保存的 API Key").assertIsDisplayed()
         saveRootRender("render_06d_ai_key_dialog.png")
+    }
+
+    @Test
+    fun render02cReviewWechatShareAmbiguousSpeakers() {
+        val turns = listOf(
+            DialogueTurn(
+                id = "s1",
+                speaker = Speaker.UNKNOWN,
+                text = "今天那个展灯光氛围真不错",
+                needsConfirmation = true,
+                confirmationHint = "发言人「林夏」",
+                sourceSpeakerName = "林夏",
+                sourceTimestamp = "2026-12-21 20:15",
+            ),
+            DialogueTurn(
+                id = "s2",
+                speaker = Speaker.UNKNOWN,
+                text = "我也觉得，周末要不要再约一次？",
+                needsConfirmation = true,
+                confirmationHint = "发言人「阿明」",
+                sourceSpeakerName = "阿明",
+                sourceTimestamp = "2026-12-21 20:16",
+            ),
+        )
+        composeRule.setContent {
+            ZhiweiTheme {
+                ReviewScreen(
+                    turns = turns,
+                    filteredItems = listOf(FilteredOcrItem("f1", "————— 2026-12-21 —————", "日期分隔")),
+                    detectedHeaderTitle = null,
+                    isLikelyGroupChat = false,
+                    isAnalyzing = false,
+                    onBack = {},
+                    onReset = {},
+                    onFlipAllSpeakers = {},
+                    onSetTurnSpeaker = { _, _ -> },
+                    onEditTurnText = { _, _ -> },
+                    onMergeWithPrevious = {},
+                    onSplitTurn = { _, _, _ -> },
+                    onDeleteTurn = {},
+                    onAddTurn = { _, _ -> },
+                    onRestoreFilteredItem = {},
+                    onStartAnalysis = {},
+                    rawSharedText = "林夏 2026-12-21 20:15\n今天那个展灯光氛围真不错\n\n阿明 2026-12-21 20:16\n我也觉得，周末要不要再约一次？",
+                    shareParseConfidence = ShareParseConfidence.AMBIGUOUS,
+                    shareParseSummary = "已解析 2 条气泡，识别到 2 位发言人，请选择哪位是你本人",
+                    pendingSpeakerCandidates = listOf("林夏", "阿明"),
+                    showRawShareTextEditor = false,
+                )
+            }
+        }
+        composeRule.onNodeWithText("识别到 2 位发言人 · 哪位是你本人？").assertIsDisplayed()
+        composeRule.onNodeWithText("「林夏」是我").assertIsDisplayed()
+        composeRule.onNodeWithText("「阿明」是我").assertIsDisplayed()
+        saveRootRender("render_02c_review_wechat_share_pick_speaker.png")
+    }
+
+    @Test
+    fun render02dReviewWechatShareDegradedFallback() {
+        val raw = "周末有空吗？\n周六下午应该可以\n那我订三点半的展"
+        val turns = listOf(
+            DialogueTurn("d1", Speaker.UNKNOWN, "周末有空吗？", needsConfirmation = true, confirmationHint = "请确认说话人"),
+            DialogueTurn("d2", Speaker.UNKNOWN, "周六下午应该可以", needsConfirmation = true, confirmationHint = "请确认说话人"),
+            DialogueTurn("d3", Speaker.UNKNOWN, "那我订三点半的展", needsConfirmation = true, confirmationHint = "请确认说话人"),
+        )
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 1.15f)) {
+                ZhiweiTheme {
+                    ReviewScreen(
+                        turns = turns,
+                        filteredItems = emptyList(),
+                        detectedHeaderTitle = null,
+                        isLikelyGroupChat = false,
+                        isAnalyzing = false,
+                        onBack = {},
+                        onReset = {},
+                        onFlipAllSpeakers = {},
+                        onSetTurnSpeaker = { _, _ -> },
+                        onEditTurnText = { _, _ -> },
+                        onMergeWithPrevious = {},
+                        onSplitTurn = { _, _, _ -> },
+                        onDeleteTurn = {},
+                        onAddTurn = { _, _ -> },
+                        onRestoreFilteredItem = {},
+                        onStartAnalysis = {},
+                        rawSharedText = raw,
+                        shareParseConfidence = ShareParseConfidence.DEGRADED,
+                        shareParseSummary = "格式未完全识别 · 已保留 3 条待确认文本",
+                        shareFallbackReason = "未识别到完整的微信转发发言人/时间格式，已降级为可编辑文本；你可以修改原文后重新解析，或直接在下方逐条确认说话人。",
+                        pendingSpeakerCandidates = emptyList(),
+                        showRawShareTextEditor = true,
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("格式未完全识别 · 已降级为可编辑文本").assertIsDisplayed()
+        composeRule.onNodeWithText("重新解析为气泡").assertIsDisplayed()
+        saveRootRender("render_02d_review_wechat_share_degraded.png")
     }
 }
