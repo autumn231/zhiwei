@@ -21,6 +21,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import app.zhiwei.chatreview.core.aidraft.AiDraftConfig
+import app.zhiwei.chatreview.core.aidraft.LlmProviderPreset
+import app.zhiwei.chatreview.core.aidraft.ReplyDraftStyle
 import app.zhiwei.chatreview.core.model.AnalysisRecord
 import app.zhiwei.chatreview.core.model.ContactProfile
 import app.zhiwei.chatreview.core.model.ContactSummary
@@ -41,12 +44,14 @@ import app.zhiwei.chatreview.core.share.TrendSharePngRenderer
 import app.zhiwei.chatreview.core.storage.UserSettings
 import app.zhiwei.chatreview.feature.contacts.ContactDetailScreen
 import app.zhiwei.chatreview.feature.contacts.ContactsScreen
+import app.zhiwei.chatreview.feature.contacts.TrendShareFormat
 import app.zhiwei.chatreview.feature.contacts.TrendSharePreviewScreen
 import app.zhiwei.chatreview.feature.home.ImportScreen
 import app.zhiwei.chatreview.feature.result.ArchiveToContactContent
 import app.zhiwei.chatreview.feature.result.ResultScreen
 import app.zhiwei.chatreview.feature.review.EditBubbleEditorContent
 import app.zhiwei.chatreview.feature.review.ReviewScreen
+import app.zhiwei.chatreview.feature.settings.AiKeyConfigDialogContent
 import app.zhiwei.chatreview.feature.settings.AppUpdateUiState
 import app.zhiwei.chatreview.feature.settings.InAppUpdateDialogContent
 import app.zhiwei.chatreview.feature.settings.ReleaseUpdateInfo
@@ -492,5 +497,114 @@ class ComposeOffscreenRenderTest {
         }
         composeRule.onNodeWithText("取消下载").assertIsDisplayed()
         saveRootRender("render_06c_update_downloading.png")
+    }
+
+    @Test
+    fun render03dResultWithAiDraftEnabledAndResultGifButton() {
+        val out = InferenceOutput(68.2f, 53.0f, 0.09f, 0.05f, 68.2f, GateReason.NONE, 8, 4, 142, 51.4, "v5-w4a32-8k")
+        val conclusion = ConclusionRuleEngine.evaluate(out)
+        val enabledCfg = AiDraftConfig(
+            enabled = true,
+            providerPreset = LlmProviderPreset.DEEPSEEK,
+            baseUrl = LlmProviderPreset.DEEPSEEK.defaultBaseUrl,
+            modelName = LlmProviderPreset.DEEPSEEK.defaultModel,
+            hasApiKey = true,
+        )
+        composeRule.setContent {
+            ZhiweiTheme {
+                ResultScreen(
+                    output = out,
+                    conclusion = conclusion,
+                    suggestedContactName = "林夏",
+                    isHistorySnapshot = false,
+                    isAlreadyArchived = false,
+                    archivedToastText = null,
+                    onBack = {},
+                    onEditDialogue = {},
+                    onOpenArchiveSheet = {},
+                    onOpenArchivedTrend = null,
+                    onStartNewReview = {},
+                    aiDraftConfig = enabledCfg,
+                    aiDraftStyle = ReplyDraftStyle.FOLLOW_STANCE,
+                    aiDraftText = "刚开完会辛苦啦，先好好喘口气，晚上想吃什么我陪你挑一家轻松点的。",
+                    onShareResultGif = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("AI 回复草稿").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("复制草稿").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("导出结果动图（GIF）并分享").performScrollTo().assertIsDisplayed()
+        saveRootRender("render_03d_result_ai_draft.png")
+    }
+
+    @Test
+    fun render03eResultDefaultOffHidesAiDraftCard() {
+        val out = InferenceOutput(68.2f, 53.0f, 0.09f, 0.05f, 68.2f, GateReason.NONE, 8, 4, 142, 51.4, "v5-w4a32-8k")
+        val conclusion = ConclusionRuleEngine.evaluate(out)
+        composeRule.setContent {
+            ZhiweiTheme {
+                ResultScreen(
+                    output = out,
+                    conclusion = conclusion,
+                    suggestedContactName = "林夏",
+                    isHistorySnapshot = false,
+                    isAlreadyArchived = false,
+                    archivedToastText = null,
+                    onBack = {},
+                    onEditDialogue = {},
+                    onOpenArchiveSheet = {},
+                    onOpenArchivedTrend = null,
+                    onStartNewReview = {},
+                    aiDraftConfig = AiDraftConfig(), // default OFF
+                    onShareResultGif = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("AI 回复草稿").assertDoesNotExist()
+        composeRule.onNodeWithText("导出结果动图（GIF）并分享").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun render05cTrendSharePreviewGifMode() {
+        composeRule.setContent {
+            ZhiweiTheme {
+                TrendSharePreviewScreen(
+                    contact = sampleContact,
+                    recordsAscending = sampleRecords,
+                    onBack = {},
+                    onExportPngShare = { _, _ -> },
+                    onExportGifShare = { _, _ -> },
+                    initialFormat = TrendShareFormat.GIF,
+                )
+            }
+        }
+        composeRule.onNodeWithText("导出并分享趋势动图（GIF）").assertIsDisplayed()
+        saveRootRender("render_05c_share_preview_gif.png")
+    }
+
+    @Test
+    fun render06dSettingsAiKeyConfigDialog() {
+        composeRule.setContent {
+            ZhiweiTheme {
+                AiKeyConfigDialogContent(
+                    preset = LlmProviderPreset.DEEPSEEK,
+                    baseUrl = LlmProviderPreset.DEEPSEEK.defaultBaseUrl,
+                    modelName = LlmProviderPreset.DEEPSEEK.defaultModel,
+                    apiKeyInput = "",
+                    hasExistingKey = true,
+                    showKeyPlaintext = false,
+                    onSelectPreset = {},
+                    onBaseUrlChange = {},
+                    onModelNameChange = {},
+                    onApiKeyChange = {},
+                    onToggleShowKey = {},
+                    onClearSavedKey = {},
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        }
+        composeRule.onNodeWithText("DeepSeek").assertIsDisplayed()
+        composeRule.onNodeWithText("清除已保存的 API Key").assertIsDisplayed()
+        saveRootRender("render_06d_ai_key_dialog.png")
     }
 }

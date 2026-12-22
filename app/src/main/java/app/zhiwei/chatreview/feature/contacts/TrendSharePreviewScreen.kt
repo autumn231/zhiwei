@@ -1,5 +1,8 @@
 package app.zhiwei.chatreview.feature.contacts
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,12 +14,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -25,6 +30,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,9 +48,16 @@ import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
 import app.zhiwei.chatreview.core.share.TrendShareModelBuilder
 import app.zhiwei.chatreview.ui.components.InteractiveTrendChart
 import app.zhiwei.chatreview.ui.components.PaperCard
+import app.zhiwei.chatreview.ui.components.SoftTagChip
 import app.zhiwei.chatreview.ui.components.ZhiweiBrandBadge
 import app.zhiwei.chatreview.ui.components.ZhiweiTopBar
+import app.zhiwei.chatreview.ui.components.rememberReduceMotion
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
+
+enum class TrendShareFormat(val shortLabel: String) {
+    PNG("静态 PNG"),
+    GIF("动图 GIF"),
+}
 
 @Composable
 fun TrendSharePreviewScreen(
@@ -53,9 +66,24 @@ fun TrendSharePreviewScreen(
     onBack: () -> Unit,
     onExportPngShare: (hideRealName: Boolean, useRelativeDays: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    onExportGifShare: (hideRealName: Boolean, useRelativeDays: Boolean) -> Unit = { _, _ -> },
+    isExportingGif: Boolean = false,
+    initialFormat: TrendShareFormat = TrendShareFormat.PNG,
 ) {
+    val reduceMotion = rememberReduceMotion()
     var hideRealName by rememberSaveable { mutableStateOf(true) }
     var useRelativeDays by rememberSaveable { mutableStateOf(true) }
+    var selectedFormat by rememberSaveable { mutableStateOf(initialFormat) }
+    val previewReveal = remember { Animatable(1f) }
+
+    LaunchedEffect(selectedFormat, recordsAscending.size, reduceMotion) {
+        if (selectedFormat == TrendShareFormat.GIF && !reduceMotion && recordsAscending.size >= 2) {
+            previewReveal.snapTo(0f)
+            previewReveal.animateTo(1f, animationSpec = tween(durationMillis = 1200, easing = LinearEasing))
+        } else {
+            previewReveal.snapTo(1f)
+        }
+    }
 
     val shareModel = remember(contact, recordsAscending) {
         TrendShareModelBuilder.build(contact, recordsAscending)
@@ -66,7 +94,7 @@ fun TrendSharePreviewScreen(
         containerColor = ZhiweiPalette.PaperSurface,
         topBar = {
             ZhiweiTopBar(
-                title = "导出脱敏趋势长图",
+                title = "导出脱敏趋势图表",
                 onBack = onBack,
                 trailing = {
                     Surface(
@@ -75,7 +103,7 @@ fun TrendSharePreviewScreen(
                         modifier = Modifier.padding(end = 10.dp),
                     ) {
                         Text(
-                            text = "静态 PNG",
+                            text = selectedFormat.shortLabel,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = ZhiweiPalette.OnCeladonContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -93,8 +121,13 @@ fun TrendSharePreviewScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 Button(
-                    onClick = { onExportPngShare(hideRealName, useRelativeDays) },
-                    enabled = recordsAscending.isNotEmpty(),
+                    onClick = {
+                        when (selectedFormat) {
+                            TrendShareFormat.PNG -> onExportPngShare(hideRealName, useRelativeDays)
+                            TrendShareFormat.GIF -> onExportGifShare(hideRealName, useRelativeDays)
+                        }
+                    },
+                    enabled = recordsAscending.isNotEmpty() && !isExportingGif,
                     shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ZhiweiPalette.SagePrimary,
@@ -104,7 +137,21 @@ fun TrendSharePreviewScreen(
                         .fillMaxWidth()
                         .height(50.dp),
                 ) {
-                    Text("保存或分享脱敏长图（PNG）", style = MaterialTheme.typography.labelLarge)
+                    if (isExportingGif && selectedFormat == TrendShareFormat.GIF) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = ZhiweiPalette.OnSagePrimary,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在生成趋势动图（GIF）…", style = MaterialTheme.typography.labelLarge)
+                    } else {
+                        val cta = when (selectedFormat) {
+                            TrendShareFormat.PNG -> "保存或分享脱敏长图（PNG）"
+                            TrendShareFormat.GIF -> "导出并分享趋势动图（GIF）"
+                        }
+                        Text(cta, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         },
@@ -182,7 +229,7 @@ fun TrendSharePreviewScreen(
                             onSelectIndex = {},
                             showWarmth = true,
                             showMovingAverage = false,
-                            revealProgress = 1f,
+                            revealProgress = previewReveal.value,
                             useRelativeDays = useRelativeDays,
                         )
 
@@ -221,13 +268,43 @@ fun TrendSharePreviewScreen(
                 }
             }
 
-            // Redaction controls (default ON for privacy)
+            // Export format & privacy redaction controls
             PaperCard(
                 containerColor = ZhiweiPalette.IvoryCard,
                 borderColor = ZhiweiPalette.InkOutline,
                 cornerRadius = 16.dp,
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("导出格式", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "支持静态高清 PNG 或曲线渐进动图 GIF",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ZhiweiPalette.StoneMuted,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SoftTagChip(
+                                text = "静态 PNG",
+                                selected = selectedFormat == TrendShareFormat.PNG,
+                                onClick = { selectedFormat = TrendShareFormat.PNG },
+                            )
+                            SoftTagChip(
+                                text = "动图 GIF",
+                                selected = selectedFormat == TrendShareFormat.GIF,
+                                onClick = { selectedFormat = TrendShareFormat.GIF },
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = ZhiweiPalette.InkOutline)
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,

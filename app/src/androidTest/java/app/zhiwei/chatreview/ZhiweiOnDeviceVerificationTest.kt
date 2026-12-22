@@ -6,24 +6,35 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.AnimatedImageDrawable
 import android.os.Build
 import android.os.Debug
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.zhiwei.chatreview.core.aidraft.EncryptedAiDraftConfigStore
+import app.zhiwei.chatreview.core.aidraft.LlmProviderPreset
 import app.zhiwei.chatreview.core.dialogue.DialogueParser
 import app.zhiwei.chatreview.core.inference.OnnxInferenceEngine
 import app.zhiwei.chatreview.core.inference.StructFeatures
 import app.zhiwei.chatreview.core.model.AnalysisRecord
+import app.zhiwei.chatreview.core.model.ContactProfile
 import app.zhiwei.chatreview.core.model.DialogueTurn
+import app.zhiwei.chatreview.core.model.GateReason
+import app.zhiwei.chatreview.core.model.InferenceOutput
 import app.zhiwei.chatreview.core.model.PatternId
 import app.zhiwei.chatreview.core.model.RelationTag
 import app.zhiwei.chatreview.core.model.Speaker
 import app.zhiwei.chatreview.core.ocr.PpOcrV6Engine
 import app.zhiwei.chatreview.core.ocr.WechatOcrPipeline
+import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
+import app.zhiwei.chatreview.core.share.ResultShareGifRenderer
+import app.zhiwei.chatreview.core.share.TrendShareGifRenderer
+import app.zhiwei.chatreview.core.share.TrendShareModelBuilder
 import app.zhiwei.chatreview.core.storage.SqlCipherArchiveRepository
 import app.zhiwei.chatreview.feature.settings.AppUpdateManager
 import app.zhiwei.chatreview.feature.settings.UpdateLinks
@@ -165,6 +176,105 @@ class ZhiweiOnDeviceVerificationTest {
             assertFalse("DB file must be removed after wipeAllData", repo.hasDatabaseOnDisk())
             Log.i(TAG, "SQLCIPHER_PRIVACY_GATE=PASSED dbBytes=${dbBytes.size}")
         }
+    }
+
+    @Test
+    fun verifyAiKeyVaultEncryptionAndAnimatedGifExportOnArm64() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+
+        // 1. Real AndroidKeyStore AES-256-GCM encryption for BYOK LLM API key
+        val aiStore = EncryptedAiDraftConfigStore(ctx)
+        aiStore.wipeAll()
+        assertFalse("AI draft must default OFF", aiStore.config.value.enabled)
+        assertFalse("No API key before user input", aiStore.config.value.hasApiKey)
+
+        val sentinelKey = "sk-arm64-ondevice-sentinel-77339911"
+        aiStore.saveProviderConfig(
+            preset = LlmProviderPreset.DEEPSEEK,
+            baseUrl = LlmProviderPreset.DEEPSEEK.defaultBaseUrl,
+            modelName = LlmProviderPreset.DEEPSEEK.defaultModel,
+            newApiKey = sentinelKey,
+        )
+        assertTrue(aiStore.config.value.hasApiKey)
+        assertEquals(sentinelKey, aiStore.readDecryptedApiKey())
+
+        // Scan raw shared_prefs XML on disk to confirm zero plaintext leakage
+        val sharedPrefsDir = File(ctx.applicationInfo.dataDir, "shared_prefs")
+        val vaultXml = File(sharedPrefsDir, "${EncryptedAiDraftConfigStore.VAULT_PREFS_NAME}.xml")
+        if (vaultXml.exists()) {
+            val rawXml = vaultXml.readText(Charsets.UTF_8)
+            assertFalse("Plaintext LLM API key leaked in vault XML!", rawXml.contains(sentinelKey))
+        }
+        aiStore.wipeAll()
+        assertFalse(aiStore.config.value.hasApiKey)
+
+        // 2. Animated GIF export for both Trend and Result cards + FileProvider + ImageDecoder check
+        val now = System.currentTimeMillis()
+        val contact = ContactProfile(
+            id = "c_gif",
+            displayName = "林夏",
+            aliases = emptyList(),
+            relationTag = RelationTag.CRUSH,
+            avatarColorIndex = 0,
+            createdAtMs = now - 86_400_000L * 10,
+            updatedAtMs = now,
+        )
+        val records = listOf(
+            AnalysisRecord("g1", "c_gif", now - 86_400_000L * 8, now, 52f, 54f, 0.12f, 0.04f, false, PatternId.POLITE_STEADY, 6, 3, false, "v5-w4a32-8k"),
+            AnalysisRecord("g2", "c_gif", now - 86_400_000L * 4, now, 64f, 56f, 0.08f, 0.04f, false, PatternId.POSITIVE_MOMENTUM, 8, 4, false, "v5-w4a32-8k"),
+            AnalysisRecord("g3", "c_gif", now, now, 72f, 62f, 0.06f, 0.03f, false, PatternId.POSITIVE_MOMENTUM, 10, 5, false, "v5-w4a32-8k"),
+        )
+        val trendModel = TrendShareModelBuilder.build(contact, records)
+        val t0 = System.nanoTime()
+        val trendUri = TrendShareGifRenderer.exportToShareUri(ctx, trendModel, hideRealName = true, useRelativeDays = true)
+        val trendMs = (System.nanoTime() - t0) / 1e6
+        assertTrue(
+            "Trend GIF URI must use share_exports FileProvider: $trendUri",
+            trendUri.toString().startsWith("content://${ctx.packageName}.fileprovider/share_exports/"),
+        )
+        val trendFile = File(ctx.cacheDir, "share").listFiles()?.firstOrNull { it.name.endsWith(".gif") }
+        assertTrue("Trend GIF file must exist", trendFile != null && trendFile.length() > 10_000L)
+        assertEquals("GIF89a", String(trendFile!!.readBytes(), 0, 6, Charsets.US_ASCII))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(trendFile))
+            assertTrue("Trend GIF must decode as AnimatedImageDrawable", drawable is AnimatedImageDrawable)
+            assertEquals(TrendShareGifRenderer.WIDTH, drawable.intrinsicWidth)
+            assertEquals(TrendShareGifRenderer.HEIGHT, drawable.intrinsicHeight)
+        }
+        val trendBytes = trendFile.length()
+
+        val sampleOut = InferenceOutput(68.2f, 53.0f, 0.09f, 0.05f, 68.2f, GateReason.NONE, 8, 4, 142, 48.0, "v5-w4a32-8k")
+        val sampleConclusion = ConclusionRuleEngine.evaluate(sampleOut)
+        val t1 = System.nanoTime()
+        val resultUri = ResultShareGifRenderer.exportToShareUri(ctx, sampleOut, sampleConclusion)
+        val resultMs = (System.nanoTime() - t1) / 1e6
+        assertTrue(
+            "Result GIF URI must use share_exports FileProvider: $resultUri",
+            resultUri.toString().startsWith("content://${ctx.packageName}.fileprovider/share_exports/"),
+        )
+        val resultFile = File(ctx.cacheDir, "share").listFiles()?.firstOrNull { it.name.endsWith(".gif") }
+        assertTrue("Result GIF file must exist", resultFile != null && resultFile.length() > 10_000L)
+        assertEquals("GIF89a", String(resultFile!!.readBytes(), 0, 6, Charsets.US_ASCII))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(resultFile))
+            assertTrue("Result GIF must decode as AnimatedImageDrawable", drawable is AnimatedImageDrawable)
+            assertEquals(ResultShareGifRenderer.WIDTH, drawable.intrinsicWidth)
+            assertEquals(ResultShareGifRenderer.HEIGHT, drawable.intrinsicHeight)
+        }
+        val resultBytes = resultFile.length()
+        resultFile.delete()
+
+        Log.i(
+            TAG,
+            String.format(
+                Locale.US,
+                "V11_GATE=PASSED keyVaultEncrypted=true trendGif=%dB(%.1fms) resultGif=%dB(%.1fms)",
+                trendBytes,
+                trendMs,
+                resultBytes,
+                resultMs,
+            ),
+        )
     }
 
     @Test

@@ -152,7 +152,7 @@ fun ContactDetailScreen(
                             modifier = Modifier.defaultMinSize(minHeight = 40.dp),
                         ) {
                             Text(
-                                text = "分享长图",
+                                text = "导出分享",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = ZhiweiPalette.CharcoalInk,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

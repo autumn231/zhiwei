@@ -1,11 +1,13 @@
-# 知微（Zhiwei）v1.0.3 — 本机离线推理好感度显示器
+# 知微（Zhiwei）v1.1.0 — 本机离线推理好感度显示器
 
-基于 Kotlin + Jetpack Compose + Material 3（暖纸素雅风）构建的端侧离线好感度显示器，面向双人中文对话提供「导入截图/文本 → 气泡核对 → 9 档规则与 3 轴三角图好感度结果 → 手动加密归档与长期趋势图 → 脱敏静态 PNG 分享」完整闭环。
+基于 Kotlin + Jetpack Compose + Material 3（暖纸素雅风）构建的端侧离线好感度显示器，面向双人中文对话提供「导入截图/文本 → 气泡核对 → 9 档规则与 3 轴三角图好感度结果 → 手动加密归档与长期趋势图 → 脱敏 PNG / 动图 GIF 系统分享 → 可选自备 Key AI 回复草稿」完整闭环。
 
 ## 核心架构与隐私特性
 
-- **包名**：`app.zhiwei.chatreview`（`versionCode=4` / `versionName=1.0.3`，`minSdk=26`，`targetSdk=35`，仅 `arm64-v8a`）
-- **本机离线推理 · 聊天内容永不上云**：推理、OCR 与 SQLCipher 加密档案全部在手机本地运行，绝不上传聊天记录、分析结果或微信截图原图，不申请系统通讯录权限（`READ_CONTACTS`），无任何 LLM API key 依赖；网络权限（`INTERNET` + `REQUEST_INSTALL_PACKAGES`）仅用于设置「关于」中用户手动点击「检查更新」时在应用内查询 GitHub Release 并通过 `github.tbit.xin` 加速站下载安装，默认绝不后台自动联网
+- **包名**：`app.zhiwei.chatreview`（`versionCode=5` / `versionName=1.1.0`，`minSdk=26`，`targetSdk=35`，仅 `arm64-v8a`）
+- **本机离线推理 · 默认零聊天上传**：好感度推理、OCR 与 SQLCipher 加密档案全部在手机本地运行，不申请系统通讯录权限（`READ_CONTACTS`），无 key 完整闭环完全不变；网络权限（`INTERNET` + `REQUEST_INSTALL_PACKAGES`）仅用于用户手动点击「检查更新」（经 `github.tbit.xin` 加速站下载安装）或用户主动开启并填入自备 LLM Key 后手动生成 AI 回复草稿，默认绝不后台自动联网
+- **可选 AI 回复草稿（默认关闭 · 自备 Key）**：支持 OpenAI 兼容接口（DeepSeek / OpenAI / 通义千问 / Moonshot / 自定义 HTTPS 接口），精炼系统提示词结合好感度结论、风险门控与建议姿态生成可编辑、可一键复制的中文回复草稿；API Key 仅使用 Android Keystore AES-256-GCM 加密存本机，永不打印、不入仓、不入云备份
+- **动图导出与脱敏分享（PNG + GIF）**：支持趋势图（静态 PNG 与曲线渐进动图 GIF）及单次好感度结果动图（3 轴三角图展开 + 分数推进 GIF）纯端侧离线编码导出，通过 `FileProvider` 拉起系统分享；趋势分享默认隐藏原备注名、默认相对天数、物理隔离原文与备忘
 - **端侧模型（W4A32 + PP-OCRv6 tiny）**：统一复用 `ONNX Runtime 1.22.0` 运行好感度分析模型（W4A32 + 8K 词表）与 `PP-OCRv6 tiny` 中文离线 OCR（Apache-2.0，气泡区域锚定切分 + 头像列过滤 + 边框安全裁剪）；不另造加权总分，直接使用 v5 已门控好感度主分并在触发关门/暗讽门控时旁注原因
 - **9 档确定性规则引擎**：纯本地模板产出结论与尊重边界的建议姿态，不含具体事件细节与操控话术，支持短对话自动降级与温差提醒
 - **加密本机档案（SQLCipher AES-256 + Android Keystore）**：
@@ -23,7 +25,8 @@
 - `core/rules`：`ConclusionRuleEngine`（9 档互斥决策表 + 短对话降级 + 温差提醒）
 - `core/ocr`：`PpOcrV6Engine`、`PpOcrV6PostProcessor`、`WechatBubbleRegionDetector`、`HeaderTitleParser`、`ContactMatcher`、`WechatBubbleSegmenter`、`WechatOcrPipeline`（PP-OCRv6 tiny ONNX、气泡锚定切分、EXIF 旋正、>4096 缩图、>8192 切片去重、双侧图片气泡、底色与灰区冲突拦截）
 - `core/storage`：`KeystoreKeyManager`、`SqlCipherArchiveRepository`、`UserSettingsStore`
-- `core/share`：`TrendShareModelBuilder`、`TrendSharePngRenderer`（1080×1280 脱敏 PNG 导出）
+- `core/aidraft`：`AiDraftConfigStore`（Android Keystore AES-256-GCM 密钥保管）、`AiReplyPromptBuilder`（精炼系统提示词）、`AiReplyDraftClient`（OpenAI 兼容 HTTPS 客户端）
+- `core/share`：`TrendShareModelBuilder`、`TrendSharePngRenderer`（1080×1280 脱敏 PNG）、`AnimatedGifEncoder`、`TrendShareGifRenderer`、`ResultShareGifRenderer`（纯 Kotlin GIF89a 动图导出）
 - `feature/home`、`feature/review`、`feature/result`、`feature/contacts`、`feature/settings`：六页 Compose UI 与弹窗
 - `ui/theme`、`ui/components`：暖纸素雅风 MD3 Design Tokens、3 轴三角图、交互趋势图与微线
 

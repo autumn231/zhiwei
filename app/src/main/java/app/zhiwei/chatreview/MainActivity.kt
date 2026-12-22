@@ -1,5 +1,6 @@
 package app.zhiwei.chatreview
 
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -22,10 +23,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.zhiwei.chatreview.core.dialogue.DialogueParser
+import app.zhiwei.chatreview.core.model.InferenceOutput
+import app.zhiwei.chatreview.core.model.ReviewConclusion
 import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
 import app.zhiwei.chatreview.feature.contacts.ContactDetailScreen
 import app.zhiwei.chatreview.feature.contacts.ContactsScreen
@@ -50,6 +54,7 @@ class MainActivity : ComponentActivity() {
 
     private var pendingExportCsv: Boolean = false
     private var pendingExportIncludeDialogue: Boolean = false
+    private val isExportingShareGifState = mutableStateOf(false)
 
     private val photoPickerLauncher = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = 8),
@@ -95,9 +100,12 @@ class MainActivity : ComponentActivity() {
             ZhiweiTheme {
                 ZhiweiAppHost(
                     viewModel = viewModel,
+                    isExportingShareGif = isExportingShareGifState.value,
                     onPickScreenshots = ::launchScreenshotPicker,
                     onRequestExport = ::launchBackupExport,
                     onShareTrendPng = ::exportAndShareTrendPng,
+                    onShareTrendGif = ::exportAndShareTrendGif,
+                    onShareResultGif = ::exportAndShareResultGif,
                     onOpenExternalUrl = ::openExternalUrl,
                     onInstallApk = ::launchApkInstaller,
                 )
@@ -173,11 +181,65 @@ class MainActivity : ComponentActivity() {
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "image/png"
                     putExtra(Intent.EXTRA_STREAM, shareUri)
+                    clipData = ClipData.newRawUri("zhiwei_trend_png", shareUri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 startActivity(Intent.createChooser(shareIntent, "分享脱敏趋势长图"))
             } catch (ex: Exception) {
                 Toast.makeText(this@MainActivity, "生成分享图失败：${ex.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun exportAndShareTrendGif(
+        hideRealName: Boolean,
+        useRelativeDays: Boolean,
+    ) {
+        if (isExportingShareGifState.value) return
+        val state = viewModel.uiState.value
+        val contact = state.activeContact ?: return
+        val records = state.activeContactRecordsAsc
+        if (records.isEmpty()) return
+
+        lifecycleScope.launch {
+            isExportingShareGifState.value = true
+            try {
+                val shareUri = viewModel.renderShareTrendGifUri(contact, records, hideRealName, useRelativeDays)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/gif"
+                    putExtra(Intent.EXTRA_STREAM, shareUri)
+                    clipData = ClipData.newRawUri("zhiwei_trend_gif", shareUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(shareIntent, "分享脱敏趋势动图（GIF）"))
+            } catch (ex: Exception) {
+                Toast.makeText(this@MainActivity, "生成趋势动图失败：${ex.message}", Toast.LENGTH_SHORT).show()
+            } finally {
+                isExportingShareGifState.value = false
+            }
+        }
+    }
+
+    private fun exportAndShareResultGif(
+        output: InferenceOutput,
+        conclusion: ReviewConclusion,
+    ) {
+        if (isExportingShareGifState.value) return
+        lifecycleScope.launch {
+            isExportingShareGifState.value = true
+            try {
+                val shareUri = viewModel.renderShareResultGifUri(output, conclusion)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/gif"
+                    putExtra(Intent.EXTRA_STREAM, shareUri)
+                    clipData = ClipData.newRawUri("zhiwei_result_gif", shareUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(shareIntent, "分享好感度结果动图（GIF）"))
+            } catch (ex: Exception) {
+                Toast.makeText(this@MainActivity, "生成结果动图失败：${ex.message}", Toast.LENGTH_SHORT).show()
+            } finally {
+                isExportingShareGifState.value = false
             }
         }
     }
@@ -231,9 +293,12 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ZhiweiAppHost(
     viewModel: ZhiweiViewModel,
+    isExportingShareGif: Boolean,
     onPickScreenshots: () -> Unit,
     onRequestExport: (isCsv: Boolean, includeDialogueText: Boolean) -> Unit,
     onShareTrendPng: (hideRealName: Boolean, useRelativeDays: Boolean) -> Unit,
+    onShareTrendGif: (hideRealName: Boolean, useRelativeDays: Boolean) -> Unit,
+    onShareResultGif: (InferenceOutput, ReviewConclusion) -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onInstallApk: (File) -> Unit,
 ) {
@@ -315,6 +380,17 @@ private fun ZhiweiAppHost(
                         { viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) }
                     },
                     onStartNewReview = viewModel::returnHomeFresh,
+                    aiDraftConfig = uiState.aiDraftConfig,
+                    aiDraftStyle = uiState.aiDraftStyle,
+                    aiDraftText = uiState.aiDraftText,
+                    isGeneratingAiDraft = uiState.isGeneratingAiDraft,
+                    aiDraftError = uiState.aiDraftError,
+                    onSelectAiDraftStyle = viewModel::setAiDraftStyle,
+                    onGenerateAiDraft = viewModel::generateAiReplyDraft,
+                    onEditAiDraftText = viewModel::updateAiDraftText,
+                    onOpenAiSettings = { viewModel.navigateTo(ZhiweiDestination.Settings) },
+                    isExportingResultGif = isExportingShareGif,
+                    onShareResultGif = { onShareResultGif(output, conclusion) },
                 )
 
                 if (uiState.showArchiveSheet) {
@@ -380,6 +456,8 @@ private fun ZhiweiAppHost(
                     recordsAscending = uiState.activeContactRecordsAsc,
                     onBack = { viewModel.navigateBack() },
                     onExportPngShare = onShareTrendPng,
+                    onExportGifShare = onShareTrendGif,
+                    isExportingGif = isExportingShareGif,
                 )
             }
         }
@@ -404,6 +482,8 @@ private fun ZhiweiAppHost(
                 onOpenArchiveSheet = {},
                 onOpenArchivedTrend = null,
                 onStartNewReview = {},
+                isExportingResultGif = isExportingShareGif,
+                onShareResultGif = { onShareResultGif(output, conclusion) },
             )
         }
 
@@ -429,6 +509,10 @@ private fun ZhiweiAppHost(
                 onCancelUpdateDownload = viewModel::cancelUpdateDownload,
                 onInstallUpdateApk = viewModel::requestInstallReadyApk,
                 onDismissUpdateDialog = viewModel::dismissUpdateDialog,
+                aiDraftConfig = uiState.aiDraftConfig,
+                onSetAiDraftEnabled = viewModel::setAiDraftEnabled,
+                onSaveAiDraftConfig = viewModel::saveAiDraftProviderConfig,
+                onClearAiDraftApiKey = viewModel::clearAiDraftApiKey,
             )
         }
     }

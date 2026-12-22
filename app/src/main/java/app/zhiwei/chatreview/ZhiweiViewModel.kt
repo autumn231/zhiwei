@@ -5,6 +5,13 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.zhiwei.chatreview.core.aidraft.AiDraftConfig
+import app.zhiwei.chatreview.core.aidraft.AiDraftConfigStore
+import app.zhiwei.chatreview.core.aidraft.AiDraftResult
+import app.zhiwei.chatreview.core.aidraft.AiReplyDraftClient
+import app.zhiwei.chatreview.core.aidraft.EncryptedAiDraftConfigStore
+import app.zhiwei.chatreview.core.aidraft.LlmProviderPreset
+import app.zhiwei.chatreview.core.aidraft.ReplyDraftStyle
 import app.zhiwei.chatreview.core.dialogue.DialogueParser
 import app.zhiwei.chatreview.core.inference.InferenceEngine
 import app.zhiwei.chatreview.core.inference.OnnxInferenceEngine
@@ -25,6 +32,8 @@ import app.zhiwei.chatreview.core.ocr.ContactMatchSuggestion
 import app.zhiwei.chatreview.core.ocr.ContactMatcher
 import app.zhiwei.chatreview.core.ocr.WechatOcrPipeline
 import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
+import app.zhiwei.chatreview.core.share.ResultShareGifRenderer
+import app.zhiwei.chatreview.core.share.TrendShareGifRenderer
 import app.zhiwei.chatreview.core.share.TrendShareModelBuilder
 import app.zhiwei.chatreview.core.share.TrendSharePngRenderer
 import app.zhiwei.chatreview.core.storage.ArchiveRepository
@@ -93,6 +102,13 @@ data class ZhiweiUiState(
     val archivedToastText: String? = null,
     val aliasOfferPrompt: AliasOfferPrompt? = null,
 
+    // Optional BYOK AI reply draft (default OFF, zero impact without key)
+    val aiDraftConfig: AiDraftConfig = AiDraftConfig(),
+    val aiDraftStyle: ReplyDraftStyle = ReplyDraftStyle.FOLLOW_STANCE,
+    val aiDraftText: String = "",
+    val isGeneratingAiDraft: Boolean = false,
+    val aiDraftError: String? = null,
+
     // Active contact detail cache
     val activeContact: ContactProfile? = null,
     val activeContactRecordsAsc: List<AnalysisRecord> = emptyList(),
@@ -118,15 +134,21 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
 
     private val ocrPipeline = WechatOcrPipeline(application)
     private val settingsStore: SettingsStore = SharedPrefsSettingsStore(application)
+    private val aiDraftConfigStore: AiDraftConfigStore = EncryptedAiDraftConfigStore(application)
+    private val aiDraftClient = AiReplyDraftClient()
     private val archiveRepo: ArchiveRepository = SqlCipherArchiveRepository(application)
     private val appUpdateManager = AppUpdateManager.createDefault(application)
     private var updateJob: Job? = null
+    private var aiDraftJob: Job? = null
 
     @Volatile
     private var engine: InferenceEngine? = null
 
     private val _uiState = MutableStateFlow(
-        ZhiweiUiState(settings = settingsStore.settings.value),
+        ZhiweiUiState(
+            settings = settingsStore.settings.value,
+            aiDraftConfig = aiDraftConfigStore.config.value,
+        ),
     )
     val uiState: StateFlow<ZhiweiUiState> = _uiState.asStateFlow()
 
@@ -145,6 +167,11 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             settingsStore.settings.collect { s ->
                 _uiState.update { it.copy(settings = s) }
+            }
+        }
+        viewModelScope.launch {
+            aiDraftConfigStore.config.collect { cfg ->
+                _uiState.update { it.copy(aiDraftConfig = cfg) }
             }
         }
         viewModelScope.launch {
@@ -231,6 +258,7 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun returnHomeFresh() {
+        aiDraftJob?.cancel()
         ocrPipeline.cleanupAllImportCache()
         _uiState.update {
             it.copy(
@@ -246,6 +274,9 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
                 isCurrentResultArchived = false,
                 archivedContactId = null,
                 archivedToastText = null,
+                aiDraftText = "",
+                isGeneratingAiDraft = false,
+                aiDraftError = null,
             )
         }
     }
@@ -428,8 +459,17 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
         val turns = _uiState.value.reviewTurns
         if (turns.isEmpty()) return
 
+        aiDraftJob?.cancel()
         viewModelScope.launch {
-            _uiState.update { it.copy(isAnalyzing = true, errorBanner = null) }
+            _uiState.update {
+                it.copy(
+                    isAnalyzing = true,
+                    errorBanner = null,
+                    aiDraftText = "",
+                    isGeneratingAiDraft = false,
+                    aiDraftError = null,
+                )
+            }
             try {
                 val activeEngine = withContext(Dispatchers.IO) {
                     engine ?: OnnxInferenceEngine(getApplication()).also { engine = it }
@@ -672,16 +712,104 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun wipeAllData() {
+        aiDraftJob?.cancel()
         viewModelScope.launch {
             archiveRepo.wipeAllData()
             settingsStore.resetAll()
+            aiDraftConfigStore.wipeAll()
             ocrPipeline.cleanupAllImportCache()
             _uiState.update {
                 it.copy(
                     activeContact = null,
                     activeContactRecordsAsc = emptyList(),
                     archivedToastText = null,
+                    aiDraftText = "",
+                    isGeneratingAiDraft = false,
+                    aiDraftError = null,
                 )
+            }
+        }
+    }
+
+    fun setAiDraftEnabled(enabled: Boolean) {
+        aiDraftConfigStore.setEnabled(enabled)
+        if (!enabled) {
+            aiDraftJob?.cancel()
+            _uiState.update { it.copy(isGeneratingAiDraft = false, aiDraftError = null) }
+        }
+    }
+
+    fun saveAiDraftProviderConfig(
+        preset: LlmProviderPreset,
+        baseUrl: String,
+        modelName: String,
+        newApiKey: String?,
+    ) {
+        aiDraftConfigStore.saveProviderConfig(preset, baseUrl, modelName, newApiKey)
+        _uiState.update { it.copy(aiDraftError = null) }
+    }
+
+    fun clearAiDraftApiKey() {
+        aiDraftJob?.cancel()
+        aiDraftConfigStore.clearApiKey()
+        _uiState.update { it.copy(isGeneratingAiDraft = false, aiDraftError = null) }
+    }
+
+    fun setAiDraftStyle(style: ReplyDraftStyle) {
+        _uiState.update { it.copy(aiDraftStyle = style) }
+    }
+
+    fun updateAiDraftText(text: String) {
+        _uiState.update { it.copy(aiDraftText = text) }
+    }
+
+    fun generateAiReplyDraft() {
+        val state = _uiState.value
+        val output = state.inferenceOutput ?: return
+        val conclusion = state.conclusion ?: return
+        val cfg = state.aiDraftConfig
+        if (!cfg.enabled) return
+
+        aiDraftJob?.cancel()
+        _uiState.update { it.copy(isGeneratingAiDraft = true, aiDraftError = null) }
+        aiDraftJob = viewModelScope.launch {
+            val apiKey = withContext(Dispatchers.IO) { aiDraftConfigStore.readDecryptedApiKey() }
+            if (apiKey.isNullOrBlank()) {
+                _uiState.update {
+                    it.copy(
+                        isGeneratingAiDraft = false,
+                        aiDraftError = "未找到已保存的 API Key，请先在设置中填入",
+                    )
+                }
+                return@launch
+            }
+            val result = aiDraftClient.generateReplyDraft(
+                baseUrl = cfg.baseUrl,
+                modelName = cfg.modelName,
+                apiKey = apiKey,
+                output = output,
+                conclusion = conclusion,
+                turns = state.reviewTurns,
+                style = state.aiDraftStyle,
+            )
+            when (result) {
+                is AiDraftResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isGeneratingAiDraft = false,
+                            aiDraftText = result.draftText,
+                            aiDraftError = null,
+                        )
+                    }
+                }
+                is AiDraftResult.Failure -> {
+                    _uiState.update {
+                        it.copy(
+                            isGeneratingAiDraft = false,
+                            aiDraftError = result.userMessage,
+                        )
+                    }
+                }
             }
         }
     }
@@ -703,6 +831,33 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
             hideRealName = hideRealName,
             useRelativeDays = useRelativeDays,
             showWarmthLine = true,
+        )
+    }
+
+    suspend fun renderShareTrendGifUri(
+        contact: ContactProfile,
+        recordsAscending: List<AnalysisRecord>,
+        hideRealName: Boolean,
+        useRelativeDays: Boolean,
+    ): Uri = withContext(Dispatchers.Default) {
+        val model = TrendShareModelBuilder.build(contact, recordsAscending)
+        TrendShareGifRenderer.exportToShareUri(
+            context = getApplication(),
+            model = model,
+            hideRealName = hideRealName,
+            useRelativeDays = useRelativeDays,
+            showWarmthLine = true,
+        )
+    }
+
+    suspend fun renderShareResultGifUri(
+        output: InferenceOutput,
+        conclusion: ReviewConclusion,
+    ): Uri = withContext(Dispatchers.Default) {
+        ResultShareGifRenderer.exportToShareUri(
+            context = getApplication(),
+            output = output,
+            conclusion = conclusion,
         )
     }
 
@@ -951,6 +1106,7 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         super.onCleared()
         updateJob?.cancel()
+        aiDraftJob?.cancel()
         ocrPipeline.cleanupAllImportCache()
         engine?.close()
     }

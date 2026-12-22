@@ -2,6 +2,7 @@ package app.zhiwei.chatreview.feature.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,8 +29,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,14 +45,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import app.zhiwei.chatreview.BuildConfig
+import app.zhiwei.chatreview.core.aidraft.AiDraftConfig
+import app.zhiwei.chatreview.core.aidraft.LlmProviderPreset
 import app.zhiwei.chatreview.core.model.ArchivePromptMode
 import app.zhiwei.chatreview.core.model.ModelAssetStatus
 import app.zhiwei.chatreview.core.model.StorageMode
 import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
 import app.zhiwei.chatreview.core.storage.UserSettings
 import app.zhiwei.chatreview.ui.components.PaperCard
+import app.zhiwei.chatreview.ui.components.SoftTagChip
 import app.zhiwei.chatreview.ui.components.ZhiweiTopBar
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
 import java.util.Locale
@@ -75,6 +85,10 @@ fun SettingsScreen(
     onInstallUpdateApk: () -> Unit,
     onDismissUpdateDialog: () -> Unit,
     modifier: Modifier = Modifier,
+    aiDraftConfig: AiDraftConfig = AiDraftConfig(),
+    onSetAiDraftEnabled: (Boolean) -> Unit = {},
+    onSaveAiDraftConfig: (LlmProviderPreset, String, String, String?) -> Unit = { _, _, _, _ -> },
+    onClearAiDraftApiKey: () -> Unit = {},
 ) {
     var showArchiveModeDialog by remember { mutableStateOf(false) }
     var showStorageModeDialog by remember { mutableStateOf(false) }
@@ -82,6 +96,7 @@ fun SettingsScreen(
     var showWipeConfirmDialog by remember { mutableStateOf(false) }
     var showDisclaimerDialog by remember { mutableStateOf(false) }
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
+    var showAiKeyConfigDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -132,13 +147,21 @@ fun SettingsScreen(
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = "本机离线推理 · 聊天内容永不上云",
+                            text = if (aiDraftConfig.enabled) {
+                                "本机离线推理 · AI 草稿按需联网"
+                            } else {
+                                "本机离线推理 · 聊天内容永不上云"
+                            },
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = ZhiweiPalette.OnCeladonContainer,
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "推理、OCR 与加密档案全部在手机本地运行，绝不上传聊天记录与微信截图；仅在手动检查更新时连接网络。",
+                            text = if (aiDraftConfig.enabled) {
+                                "好感度推理、OCR 与加密档案全程本机离线；仅在手动检查更新或点击生成 AI 回复草稿时联网。"
+                            } else {
+                                "推理、OCR 与加密档案全部在手机本地运行，绝不上传聊天记录与微信截图；仅在手动检查更新时连接网络。"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = ZhiweiPalette.OnCeladonContainer.copy(alpha = 0.85f),
                         )
@@ -176,6 +199,45 @@ fun SettingsScreen(
                     trailingText = "清空",
                     isDestructive = true,
                     onClick = { showWipeConfirmDialog = true },
+                )
+            }
+
+            // Section 1.5: Optional BYOK AI Reply Draft (default OFF)
+            SectionLabel("AI 回复草稿（可选 · 默认关闭）")
+            PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 16.dp) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "开启 AI 回复草稿",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = ZhiweiPalette.CharcoalInk,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "默认关闭、无 Key 完整闭环不变；开启后结合好感度结论与建议姿态生成可编辑草稿",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ZhiweiPalette.StoneMuted,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = aiDraftConfig.enabled,
+                        onCheckedChange = onSetAiDraftEnabled,
+                        colors = SwitchDefaults.colors(checkedTrackColor = ZhiweiPalette.SagePrimary),
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                SettingRow(
+                    title = "自备 LLM API Key 与模型",
+                    subtitle = "${aiDraftConfig.providerPreset.displayName} · ${aiDraftConfig.modelName} · Android Keystore AES-256 加密存本机",
+                    trailingText = if (aiDraftConfig.hasApiKey) "已加密保存 ›" else "未配置 ›",
+                    onClick = { showAiKeyConfigDialog = true },
                 )
             }
 
@@ -247,7 +309,7 @@ fun SettingsScreen(
                 )
             }
             Text(
-                text = "联网边界明示：本应用绝不上传聊天记录、分析结果或截图原图，也不在后台自动联网；网络权限仅用于你手动点击「检查更新」时查询新版并通过加速站（${UpdateLinks.MIRROR_HOST}）在应用内下载安装。",
+                text = "联网边界明示：好感度推理、OCR 与加密归档全程本机离线，默认绝不上传聊天记录或截图；网络权限仅用于你手动点击「检查更新」（经 ${UpdateLinks.MIRROR_HOST} 加速站）或你主动开启并自备 API Key 后手动生成 AI 回复草稿。",
                 style = MaterialTheme.typography.labelSmall,
                 color = ZhiweiPalette.StoneMuted,
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -526,6 +588,162 @@ fun SettingsScreen(
                 TextButton(onClick = { showDiagnosticsDialog = false }) { Text("关闭") }
             },
         )
+    }
+
+    if (showAiKeyConfigDialog) {
+        var presetDraft by remember(aiDraftConfig) { mutableStateOf(aiDraftConfig.providerPreset) }
+        var baseUrlDraft by remember(aiDraftConfig) { mutableStateOf(aiDraftConfig.baseUrl) }
+        var modelDraft by remember(aiDraftConfig) { mutableStateOf(aiDraftConfig.modelName) }
+        var apiKeyDraft by remember { mutableStateOf("") }
+        var showKeyPlaintext by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showAiKeyConfigDialog = false },
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = { Text("配置自备 LLM Key", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                AiKeyConfigDialogContent(
+                    preset = presetDraft,
+                    baseUrl = baseUrlDraft,
+                    modelName = modelDraft,
+                    apiKeyInput = apiKeyDraft,
+                    hasExistingKey = aiDraftConfig.hasApiKey,
+                    showKeyPlaintext = showKeyPlaintext,
+                    onSelectPreset = { next ->
+                        presetDraft = next
+                        if (next != LlmProviderPreset.CUSTOM) {
+                            baseUrlDraft = next.defaultBaseUrl
+                            modelDraft = next.defaultModel
+                        }
+                    },
+                    onBaseUrlChange = { baseUrlDraft = it },
+                    onModelNameChange = { modelDraft = it },
+                    onApiKeyChange = { apiKeyDraft = it },
+                    onToggleShowKey = { showKeyPlaintext = !showKeyPlaintext },
+                    onClearSavedKey = {
+                        onClearAiDraftApiKey()
+                        apiKeyDraft = ""
+                    },
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveAiDraftConfig(
+                            presetDraft,
+                            baseUrlDraft,
+                            modelDraft,
+                            apiKeyDraft.takeIf { it.isNotBlank() },
+                        )
+                        showAiKeyConfigDialog = false
+                    },
+                    enabled = baseUrlDraft.trim().startsWith("https://") && modelDraft.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = ZhiweiPalette.SagePrimary),
+                ) {
+                    Text("加密保存")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAiKeyConfigDialog = false }) {
+                    Text("取消", color = ZhiweiPalette.WarmGraphite)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+internal fun AiKeyConfigDialogContent(
+    preset: LlmProviderPreset,
+    baseUrl: String,
+    modelName: String,
+    apiKeyInput: String,
+    hasExistingKey: Boolean,
+    showKeyPlaintext: Boolean,
+    onSelectPreset: (LlmProviderPreset) -> Unit,
+    onBaseUrlChange: (String) -> Unit,
+    onModelNameChange: (String) -> Unit,
+    onApiKeyChange: (String) -> Unit,
+    onToggleShowKey: () -> Unit,
+    onClearSavedKey: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .imePadding()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = "兼容 OpenAI Chat Completions 接口，密钥仅经 Android Keystore AES-256-GCM 加密存本机，永不打印、不入云备份。",
+            style = MaterialTheme.typography.labelSmall,
+            color = ZhiweiPalette.WarmGraphite,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(ZhiweiPalette.LinenLow)
+                .padding(10.dp),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            LlmProviderPreset.entries.forEach { item ->
+                SoftTagChip(
+                    text = item.displayName,
+                    selected = preset == item,
+                    onClick = { onSelectPreset(item) },
+                )
+            }
+        }
+        OutlinedTextField(
+            value = baseUrl,
+            onValueChange = onBaseUrlChange,
+            label = { Text("HTTPS 接口地址（Base URL）") },
+            singleLine = true,
+            isError = baseUrl.isNotBlank() && !baseUrl.trim().startsWith("https://"),
+            supportingText = if (baseUrl.isNotBlank() && !baseUrl.trim().startsWith("https://")) {
+                { Text("仅允许 https:// 加密地址") }
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = modelName,
+            onValueChange = onModelNameChange,
+            label = { Text("模型名称") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = apiKeyInput,
+            onValueChange = onApiKeyChange,
+            label = {
+                Text(if (hasExistingKey) "API Key（已加密保存，留空保持不变）" else "API Key（本地加密存储）")
+            },
+            placeholder = { Text(if (hasExistingKey) "输入新密钥以覆盖" else "sk-...") },
+            singleLine = true,
+            visualTransformation = if (showKeyPlaintext) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                TextButton(onClick = onToggleShowKey) {
+                    Text(
+                        text = if (showKeyPlaintext) "隐藏" else "显示",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ZhiweiPalette.SagePrimary,
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (hasExistingKey) {
+            TextButton(onClick = onClearSavedKey) {
+                Text("清除已保存的 API Key", color = ZhiweiPalette.CinnabarError)
+            }
+        }
     }
 }
 
