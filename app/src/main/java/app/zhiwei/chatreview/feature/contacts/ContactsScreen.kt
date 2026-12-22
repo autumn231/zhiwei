@@ -25,12 +25,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -77,10 +80,14 @@ fun ContactsScreen(
     onOpenRecordDetail: (AnalysisRecord) -> Unit,
     onCreateContact: (name: String, tag: RelationTag) -> Unit,
     modifier: Modifier = Modifier,
+    onDeleteContact: (contactId: String, removeContact: Boolean) -> Unit = { _, _ -> },
+    onDeleteRecord: (String) -> Unit = {},
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0=按联系人, 1=全部时间线
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    var contactPendingDelete by remember { mutableStateOf<ContactSummary?>(null) }
+    var recordPendingDelete by remember { mutableStateOf<AnalysisRecord?>(null) }
 
     val contactNameById = remember(contacts) {
         contacts.associate { it.contact.id to it.contact.displayName }
@@ -250,6 +257,7 @@ fun ContactsScreen(
                         ContactSummaryCard(
                             summary = summary,
                             onClick = { onOpenContactDetail(summary.contact.id) },
+                            onRequestDelete = { contactPendingDelete = summary },
                         )
                     }
                 }
@@ -280,6 +288,7 @@ fun ContactsScreen(
                             record = rec,
                             contactName = rec.contactId?.let { contactNameById[it] } ?: "未分组",
                             onClick = { onOpenRecordDetail(rec) },
+                            onRequestDelete = { recordPendingDelete = rec },
                         )
                     }
                 }
@@ -358,6 +367,100 @@ fun ContactsScreen(
             },
         )
     }
+
+    val pendingContact = contactPendingDelete
+    if (pendingContact != null) {
+        AlertDialog(
+            onDismissRequest = { contactPendingDelete = null },
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = {
+                Text(
+                    text = "按联系人删除「${pendingContact.contact.displayName}」？",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (pendingContact.recordCount > 0) {
+                            "该联系人名下共有 ${pendingContact.recordCount} 条加密历史记录。删除后将立即执行数据库空闲页擦除，不可恢复。"
+                        } else {
+                            "将永久删除「${pendingContact.contact.displayName}」的空白联系人档案，不可恢复。"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ZhiweiPalette.WarmGraphite,
+                    )
+                    if (pendingContact.recordCount > 0) {
+                        OutlinedButton(
+                            onClick = {
+                                onDeleteContact(pendingContact.contact.id, false)
+                                contactPendingDelete = null
+                            },
+                            border = BorderStroke(1.dp, ZhiweiPalette.CinnabarError.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "仅清空该联系人 ${pendingContact.recordCount} 条记录（保留档案）",
+                                color = ZhiweiPalette.CinnabarError,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteContact(pendingContact.contact.id, true)
+                        contactPendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ZhiweiPalette.CinnabarError),
+                ) {
+                    Text(if (pendingContact.recordCount > 0) "删除联系人及全部记录" else "删除联系人档案")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { contactPendingDelete = null }) {
+                    Text("取消", color = ZhiweiPalette.WarmGraphite)
+                }
+            },
+        )
+    }
+
+    val pendingRecord = recordPendingDelete
+    if (pendingRecord != null) {
+        val dateText = remember(pendingRecord.happenedAtMs) {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(pendingRecord.happenedAtMs))
+        }
+        val cname = pendingRecord.contactId?.let { contactNameById[it] } ?: "未分组"
+        AlertDialog(
+            onDismissRequest = { recordPendingDelete = null },
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = { Text("删除该条历史记录？", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    text = "将永久删除「$cname」在 $dateText 的记录（${pendingRecord.engagementScore.roundToInt()} 分 · ${pendingRecord.patternId.displayName}），并擦除数据库空闲页，保留联系人档案。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ZhiweiPalette.WarmGraphite,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteRecord(pendingRecord.id)
+                        recordPendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ZhiweiPalette.CinnabarError),
+                ) {
+                    Text("确认删除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { recordPendingDelete = null }) {
+                    Text("取消", color = ZhiweiPalette.WarmGraphite)
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -389,6 +492,7 @@ private fun SegmentTabButton(
 private fun ContactSummaryCard(
     summary: ContactSummary,
     onClick: () -> Unit,
+    onRequestDelete: () -> Unit,
 ) {
     val latest = summary.latestRecord
     val accent = when (latest?.patternId?.tone) {
@@ -415,15 +519,15 @@ private fun ContactSummaryCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             InitialAvatar(
                 name = summary.contact.displayName,
                 colorIndex = summary.contact.avatarColorIndex,
-                size = 44.dp,
+                size = 42.dp,
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -432,6 +536,7 @@ private fun ContactSummaryCard(
                         color = ZhiweiPalette.CharcoalInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     Spacer(Modifier.width(6.dp))
                     SoftTagChip(
@@ -451,9 +556,9 @@ private fun ContactSummaryCard(
                     scores = summary.recentScores,
                     accentColor = accent,
                     modifier = Modifier
-                        .width(68.dp)
-                        .height(30.dp)
-                        .padding(horizontal = 6.dp),
+                        .width(52.dp)
+                        .height(28.dp)
+                        .padding(horizontal = 4.dp),
                 )
             }
 
@@ -465,7 +570,7 @@ private fun ContactSummaryCard(
                         color = accent,
                     )
                     if (deltaStr != null) {
-                        Spacer(Modifier.width(3.dp))
+                        Spacer(Modifier.width(2.dp))
                         Text(
                             text = deltaStr,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -477,6 +582,20 @@ private fun ContactSummaryCard(
                     text = latest?.patternId?.displayName ?: "待记录",
                     style = MaterialTheme.typography.labelSmall,
                     color = ZhiweiPalette.WarmGraphite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            IconButton(
+                onClick = onRequestDelete,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = "删除「${summary.contact.displayName}」历史或档案",
+                    tint = ZhiweiPalette.StoneMuted,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -488,6 +607,7 @@ private fun TimelineRecordRow(
     record: AnalysisRecord,
     contactName: String,
     onClick: () -> Unit,
+    onRequestDelete: () -> Unit,
 ) {
     val dateFmt = remember { SimpleDateFormat("MM/dd", Locale.US) }
     val scoreBg = when (record.patternId.tone) {
@@ -510,7 +630,7 @@ private fun TimelineRecordRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -533,6 +653,9 @@ private fun TimelineRecordRow(
                         text = contactName,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = ZhiweiPalette.CharcoalInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
@@ -548,7 +671,17 @@ private fun TimelineRecordRow(
                     color = ZhiweiPalette.StoneMuted,
                 )
             }
-            Text("›", style = MaterialTheme.typography.titleLarge, color = ZhiweiPalette.StoneMuted)
+            IconButton(
+                onClick = onRequestDelete,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = "删除该条记录",
+                    tint = ZhiweiPalette.StoneMuted,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }

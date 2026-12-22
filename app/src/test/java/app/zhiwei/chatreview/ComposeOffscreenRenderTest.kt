@@ -16,6 +16,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -706,5 +708,141 @@ class ComposeOffscreenRenderTest {
         composeRule.onNodeWithText("格式未完全识别 · 已降级为可编辑文本").assertIsDisplayed()
         composeRule.onNodeWithText("重新解析为气泡").assertIsDisplayed()
         saveRootRender("render_02d_review_wechat_share_degraded.png")
+    }
+
+    @Test
+    fun render04bContactsAndTimelineSelectiveDeleteDialogs() {
+        var deletedContactCall: Pair<String, Boolean>? = null
+        var deletedRecordId: String? = null
+        composeRule.setContent {
+            ZhiweiTheme {
+                ContactsScreen(
+                    contacts = sampleSummaries,
+                    allRecords = sampleRecords,
+                    storageMode = StorageMode.METRICS_ONLY,
+                    onBack = {},
+                    onOpenContactDetail = {},
+                    onOpenRecordDetail = {},
+                    onCreateContact = { _, _ -> },
+                    onDeleteContact = { cid, removeContact -> deletedContactCall = cid to removeContact },
+                    onDeleteRecord = { rid -> deletedRecordId = rid },
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("删除「林夏」历史或档案").performClick()
+        composeRule.onNodeWithText("按联系人删除「林夏」？").assertIsDisplayed()
+        composeRule.onNodeWithText("仅清空该联系人 7 条记录（保留档案）").assertIsDisplayed()
+        composeRule.onNodeWithText("删除联系人及全部记录").assertIsDisplayed()
+        saveRootRender("render_04b_contacts_delete_dialog.png")
+
+        composeRule.onNodeWithText("仅清空该联系人 7 条记录（保留档案）").performClick()
+        assertEquals("c1" to false, deletedContactCall)
+
+        // Switch to timeline tab and trigger single-record delete
+        composeRule.onNodeWithText("全部时间线 (7)").performClick()
+        composeRule.onAllNodesWithContentDescription("删除该条记录")[0].performClick()
+        composeRule.onNodeWithText("删除该条历史记录？").assertIsDisplayed()
+        saveRootRender("render_04c_timeline_delete_dialog.png")
+
+        composeRule.onNodeWithText("确认删除").performClick()
+        assertEquals("r1", deletedRecordId)
+    }
+
+    @Test
+    fun render05dContactDetailAndHistorySingleDelete() {
+        var deletedFromDetail: String? = null
+        composeRule.setContent {
+            ZhiweiTheme {
+                ContactDetailScreen(
+                    contact = sampleContact,
+                    recordsAscending = sampleRecords.take(2),
+                    allContacts = sampleSummaries,
+                    storageMode = StorageMode.METRICS_ONLY,
+                    onBack = {},
+                    onOpenSharePreview = {},
+                    onOpenRecordDetail = {},
+                    onUpdateContact = { _, _, _, _ -> },
+                    onDeleteContact = {},
+                    onDeleteRecord = { deletedFromDetail = it },
+                    onReassignRecord = { _, _, _, _ -> },
+                )
+            }
+        }
+        composeRule.onAllNodesWithContentDescription("删除该条记录")[0].performScrollTo().performClick()
+        composeRule.onNodeWithText("删除该条历史记录？").assertIsDisplayed()
+        composeRule.onNodeWithText("确认删除").performClick()
+        assertEquals("r2", deletedFromDetail)
+    }
+
+    @Test
+    fun render05eHistoryRecordSnapshotDeleteButton() {
+        var deletedHistory = false
+        val out = InferenceOutput(68.2f, 53.0f, 0.09f, 0.05f, 68.2f, GateReason.NONE, 8, 4, 142, 51.4, "v5-w4a32-8k")
+        val conclusion = ConclusionRuleEngine.evaluate(out)
+        composeRule.setContent {
+            ZhiweiTheme {
+                ResultScreen(
+                    output = out,
+                    conclusion = conclusion,
+                    suggestedContactName = null,
+                    isHistorySnapshot = true,
+                    isAlreadyArchived = true,
+                    archivedToastText = null,
+                    onBack = {},
+                    onEditDialogue = {},
+                    onOpenArchiveSheet = {},
+                    onOpenArchivedTrend = null,
+                    onStartNewReview = {},
+                    onDeleteHistoryRecord = { deletedHistory = true },
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("删除此条历史记录").performClick()
+        composeRule.onNodeWithText("删除此条历史记录？").assertIsDisplayed()
+        saveRootRender("render_05d_history_detail_delete.png")
+        composeRule.onNodeWithText("确认删除").performClick()
+        assertTrue(deletedHistory)
+    }
+
+    @Test
+    fun render06eSettingsHistoryCleanupDialogPreservesWipeAll() {
+        var deletedContactCall: Pair<String, Boolean>? = null
+        composeRule.setContent {
+            ZhiweiTheme {
+                SettingsScreen(
+                    settings = UserSettings(),
+                    modelStatus = readyModel,
+                    diagnosticOutput = null,
+                    isRunningDiagnostic = false,
+                    showUpdateDialog = false,
+                    updateState = AppUpdateUiState.Idle,
+                    onBack = {},
+                    onChangeArchivePromptMode = {},
+                    onChangeStorageMode = { _, _ -> },
+                    onRequestExportJson = {},
+                    onRequestExportCsv = {},
+                    onWipeAllData = {},
+                    onRunOnDeviceDiagnostics = {},
+                    onOpenRepoUrl = {},
+                    onCheckForUpdate = {},
+                    onRetryCheckForUpdate = {},
+                    onStartUpdateDownload = {},
+                    onCancelUpdateDownload = {},
+                    onInstallUpdateApk = {},
+                    onDismissUpdateDialog = {},
+                    contacts = sampleSummaries,
+                    totalRecordCount = sampleRecords.size,
+                    onOpenContactsManagement = {},
+                    onDeleteContactHistory = { cid, removeContact -> deletedContactCall = cid to removeContact },
+                )
+            }
+        }
+        composeRule.onNodeWithText("一键清空全部档案与记录").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("按联系人 / 单条删除历史").performScrollTo().performClick()
+        composeRule.onNodeWithText("去档案页逐条删除").assertIsDisplayed()
+        saveRootRender("render_06e_settings_history_cleanup.png")
+        composeRule.onNodeWithContentDescription("删除「林夏」历史或档案").performClick()
+        composeRule.onNodeWithText("删除联系人及全部记录").performClick()
+        assertEquals("c1" to true, deletedContactCall)
     }
 }

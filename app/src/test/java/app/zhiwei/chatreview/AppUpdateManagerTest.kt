@@ -272,4 +272,65 @@ class AppUpdateManagerTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun cleanupAfterInstallDeletesCachedApkImmediatelyWhenInstalledAndPreservesOnCancel() {
+        val tempDir = createTempDirectory("zhiwei-update-cleanup").toFile()
+        try {
+            val apkFile = tempDir.resolve("zhiwei-v1.2.2.apk").apply {
+                writeBytes(ByteArray(2048) { 0x5A })
+            }
+            val partFile = tempDir.resolve("zhiwei-v1.2.2.apk.part").apply {
+                writeBytes(ByteArray(512) { 0x2B })
+            }
+            val keepFile = tempDir.resolve("readme.txt").apply {
+                writeText("keep")
+            }
+
+            val mgrBeforeUpgrade = AppUpdateManager(
+                updateCacheDir = tempDir,
+                currentVersionName = "1.2.1",
+            )
+
+            // User cancels installer before upgrade -> keep APK for quick retry
+            val cancelCleanup = mgrBeforeUpgrade.cleanupAfterInstall(
+                apkFile = apkFile,
+                targetVersionName = "1.2.2",
+                installedVersionName = "1.2.1",
+                installSucceeded = false,
+            )
+            assertEquals(0, cancelCleanup.deletedFiles)
+            assertEquals(0L, cancelCleanup.freedBytes)
+            assertTrue("APK must remain when install was cancelled", apkFile.exists())
+
+            // Installer reports success -> delete APK & .part immediately
+            val successCleanup = mgrBeforeUpgrade.cleanupAfterInstall(
+                apkFile = apkFile,
+                targetVersionName = "1.2.2",
+                installedVersionName = "1.2.1",
+                installSucceeded = true,
+            )
+            assertEquals(2, successCleanup.deletedFiles)
+            assertEquals(2560L, successCleanup.freedBytes)
+            assertFalse("APK must be deleted immediately after install", apkFile.exists())
+            assertFalse("Part file must be deleted immediately after install", partFile.exists())
+            assertTrue("Unrelated files must not be deleted", keepFile.exists())
+
+            // Installed version already >= targetVersion -> immediate cleanup even without RESULT_OK
+            val apk2 = tempDir.resolve("zhiwei-v1.2.2.apk").apply {
+                writeBytes(ByteArray(1024) { 0x11 })
+            }
+            val upgradedCleanup = mgrBeforeUpgrade.cleanupAfterInstall(
+                apkFile = apk2,
+                targetVersionName = "1.2.2",
+                installedVersionName = "1.2.2",
+                installSucceeded = false,
+            )
+            assertEquals(1, upgradedCleanup.deletedFiles)
+            assertEquals(1024L, upgradedCleanup.freedBytes)
+            assertFalse("APK matching installed version must be deleted immediately", apk2.exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

@@ -188,6 +188,17 @@ class SqlCipherArchiveRepository(
         reloadLocked(db)
     }
 
+    override suspend fun deleteRecordsForContact(contactId: String): Int = withContext(Dispatchers.IO) {
+        if (!hasDatabaseOnDisk()) return@withContext 0
+        val db = openWritableDb()
+        val deleted = db.delete(TABLE_RECORDS, "contact_id = ?", arrayOf(contactId))
+        if (deleted > 0) {
+            runCatching { db.execSQL("VACUUM") }
+            reloadLocked(db)
+        }
+        deleted
+    }
+
     override suspend fun insertRecord(record: AnalysisRecord) = withContext(Dispatchers.IO) {
         val db = openWritableDb()
         db.beginTransaction()

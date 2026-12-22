@@ -75,6 +75,11 @@ sealed interface ApkDownloadResult {
     data class Failure(val userMessage: String) : ApkDownloadResult
 }
 
+data class ApkCleanupResult(
+    val deletedFiles: Int,
+    val freedBytes: Long,
+)
+
 internal data class SemanticVersion(
     val major: Int,
     val minor: Int,
@@ -139,7 +144,11 @@ class AppUpdateManager(
         fun createDefault(context: Context): AppUpdateManager =
             AppUpdateManager(updateCacheDir = File(context.cacheDir, "updates"))
 
-        fun buildInstallIntent(context: Context, apkFile: File): Intent {
+        fun buildInstallIntent(
+            context: Context,
+            apkFile: File,
+            addNewTaskFlag: Boolean = true,
+        ): Intent {
             val contentUri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
@@ -148,9 +157,25 @@ class AppUpdateManager(
             return Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(contentUri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (addNewTaskFlag) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
         }
+
+        fun readInstalledPackageLastUpdateTime(context: Context): Long = runCatching {
+            val pm = context.packageManager
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(
+                    context.packageName,
+                    android.content.pm.PackageManager.PackageInfoFlags.of(0L),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, 0)
+            }
+            info.lastUpdateTime
+        }.getOrDefault(0L)
 
         fun buildUnknownSourcesSettingsIntent(context: Context): Intent =
             Intent(
@@ -233,14 +258,52 @@ class AppUpdateManager(
     }
 
     fun cleanupStaleApks() {
+        cleanupCachedApks()
+    }
+
+    fun cleanupCachedApks(): ApkCleanupResult {
+        var deletedFiles = 0
+        var freedBytes = 0L
         runCatching {
-            if (!updateCacheDir.exists()) return
+            if (!updateCacheDir.exists()) return ApkCleanupResult(0, 0L)
             updateCacheDir.listFiles()?.forEach { file ->
                 if (file.isFile && (file.name.endsWith(".apk") || file.name.endsWith(".part"))) {
-                    file.delete()
+                    val size = file.length().coerceAtLeast(0L)
+                    if (file.delete()) {
+                        deletedFiles += 1
+                        freedBytes += size
+                    }
                 }
             }
         }
+        return ApkCleanupResult(deletedFiles = deletedFiles, freedBytes = freedBytes)
+    }
+
+    fun cleanupAfterInstall(
+        apkFile: File? = null,
+        targetVersionName: String? = null,
+        installedVersionName: String = currentVersionName,
+        installSucceeded: Boolean = false,
+    ): ApkCleanupResult {
+        val alreadyInstalledTargetOrNewer = targetVersionName != null &&
+            !UpdateVersionParser.isNewerVersion(targetVersionName, installedVersionName)
+        if (!installSucceeded && !alreadyInstalledTargetOrNewer) {
+            return ApkCleanupResult(deletedFiles = 0, freedBytes = 0L)
+        }
+        var deletedFiles = 0
+        var freedBytes = 0L
+        if (apkFile != null && apkFile.isFile) {
+            val size = apkFile.length().coerceAtLeast(0L)
+            if (apkFile.delete()) {
+                deletedFiles += 1
+                freedBytes += size
+            }
+        }
+        val dirCleanup = cleanupCachedApks()
+        return ApkCleanupResult(
+            deletedFiles = deletedFiles + dirCleanup.deletedFiles,
+            freedBytes = freedBytes + dirCleanup.freedBytes,
+        )
     }
 
     suspend fun checkForUpdate(): UpdateCheckResult = withContext(ioDispatcher) {

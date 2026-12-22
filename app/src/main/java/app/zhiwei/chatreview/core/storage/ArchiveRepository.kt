@@ -35,6 +35,8 @@ interface ArchiveRepository {
 
     suspend fun deleteContact(contactId: String)
 
+    suspend fun deleteRecordsForContact(contactId: String): Int
+
     suspend fun insertRecord(record: AnalysisRecord)
 
     suspend fun deleteRecord(recordId: String)

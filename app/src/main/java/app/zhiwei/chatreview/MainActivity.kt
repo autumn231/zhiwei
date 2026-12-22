@@ -80,6 +80,15 @@ class MainActivity : ComponentActivity() {
         viewModel.onInstallPermissionReturned(AppUpdateManager.canRequestPackageInstalls(this))
     }
 
+    private val apkInstallerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        viewModel.onApkInstallerReturned(
+            resultOk = result.resultCode == RESULT_OK,
+            currentLastUpdateTimeMs = AppUpdateManager.readInstalledPackageLastUpdateTime(this),
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -121,6 +130,13 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleShareIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.onHostResumedCheckInstalledUpdate(
+            currentLastUpdateTimeMs = AppUpdateManager.readInstalledPackageLastUpdateTime(this),
+        )
     }
 
     private fun handleShareIntent(intent: Intent?) {
@@ -277,10 +293,24 @@ class MainActivity : ComponentActivity() {
             }
             return
         }
+        viewModel.markApkInstallLaunched(
+            baselineLastUpdateTimeMs = AppUpdateManager.readInstalledPackageLastUpdateTime(this),
+        )
         try {
-            startActivity(AppUpdateManager.buildInstallIntent(this, apkFile))
-        } catch (ex: Exception) {
-            Toast.makeText(this, "无法拉起系统安装器：${ex.message}", Toast.LENGTH_LONG).show()
+            val installIntent = AppUpdateManager.buildInstallIntent(
+                context = this,
+                apkFile = apkFile,
+                addNewTaskFlag = false,
+            ).apply {
+                putExtra(Intent.EXTRA_RETURN_RESULT, true)
+            }
+            apkInstallerLauncher.launch(installIntent)
+        } catch (_: Exception) {
+            try {
+                startActivity(AppUpdateManager.buildInstallIntent(this, apkFile, addNewTaskFlag = true))
+            } catch (ex: Exception) {
+                Toast.makeText(this, "无法拉起系统安装器：${ex.message}", Toast.LENGTH_LONG).show()
+            }
         }
     }
 }
@@ -425,6 +455,14 @@ private fun ZhiweiAppHost(
                 onOpenContactDetail = { cid -> viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) },
                 onOpenRecordDetail = { rec -> viewModel.navigateTo(ZhiweiDestination.HistoryRecordDetail(rec)) },
                 onCreateContact = viewModel::createContactOnly,
+                onDeleteContact = { cid, removeContact ->
+                    if (removeContact) {
+                        viewModel.deleteContact(cid, navigateBackIfActive = false)
+                    } else {
+                        viewModel.deleteContactRecordsOnly(cid)
+                    }
+                },
+                onDeleteRecord = { rid -> viewModel.deleteRecord(rid) },
             )
         }
 
@@ -444,6 +482,7 @@ private fun ZhiweiAppHost(
                         viewModel.updateActiveContact(contact.id, n, t, a, note)
                     },
                     onDeleteContact = { viewModel.deleteActiveContact(contact.id) },
+                    onClearContactRecords = { viewModel.deleteContactRecordsOnly(contact.id) },
                     onDeleteRecord = { rid -> viewModel.deleteRecord(rid, contact.id) },
                     onReassignRecord = { rid, targetCid, ts, memo ->
                         viewModel.reassignRecord(rid, contact.id, targetCid, ts, memo)
@@ -489,6 +528,7 @@ private fun ZhiweiAppHost(
                 onStartNewReview = {},
                 isExportingResultGif = isExportingShareGif,
                 onShareResultGif = { onShareResultGif(output, conclusion) },
+                onDeleteHistoryRecord = { viewModel.deleteRecord(dest.record.id, dest.record.contactId) },
             )
         }
 
@@ -518,6 +558,16 @@ private fun ZhiweiAppHost(
                 onSetAiDraftEnabled = viewModel::setAiDraftEnabled,
                 onSaveAiDraftConfig = viewModel::saveAiDraftProviderConfig,
                 onClearAiDraftApiKey = viewModel::clearAiDraftApiKey,
+                contacts = uiState.contacts,
+                totalRecordCount = uiState.allRecords.size,
+                onOpenContactsManagement = { viewModel.navigateTo(ZhiweiDestination.Contacts) },
+                onDeleteContactHistory = { cid, removeContact ->
+                    if (removeContact) {
+                        viewModel.deleteContact(cid, navigateBackIfActive = false)
+                    } else {
+                        viewModel.deleteContactRecordsOnly(cid)
+                    }
+                },
             )
         }
     }

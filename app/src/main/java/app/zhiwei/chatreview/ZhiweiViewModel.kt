@@ -48,6 +48,7 @@ import app.zhiwei.chatreview.feature.settings.AppUpdateManager
 import app.zhiwei.chatreview.feature.settings.AppUpdateUiState
 import app.zhiwei.chatreview.feature.settings.ReleaseUpdateInfo
 import app.zhiwei.chatreview.feature.settings.UpdateCheckResult
+import app.zhiwei.chatreview.feature.settings.UpdateVersionParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -149,6 +150,8 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
     private val appUpdateManager = AppUpdateManager.createDefault(application)
     private var updateJob: Job? = null
     private var aiDraftJob: Job? = null
+    private var installLaunchBaselineLastUpdateTimeMs: Long? = null
+    private var awaitingApkInstallReturn: Boolean = false
 
     @Volatile
     private var engine: InferenceEngine? = null
@@ -826,17 +829,45 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun deleteActiveContact(contactId: String) {
+    fun deleteContact(contactId: String, navigateBackIfActive: Boolean = false) {
         viewModelScope.launch {
             archiveRepo.deleteContact(contactId)
-            navigateBack()
+            val dest = _uiState.value.currentDestination
+            val isViewingDeleted = (dest is ZhiweiDestination.ContactDetail && dest.contactId == contactId) ||
+                (dest is ZhiweiDestination.TrendSharePreview && dest.contactId == contactId)
+            if (_uiState.value.activeContact?.id == contactId) {
+                _uiState.update { it.copy(activeContact = null, activeContactRecordsAsc = emptyList()) }
+            }
+            if (navigateBackIfActive || isViewingDeleted) {
+                navigateBack()
+            }
         }
     }
 
-    fun deleteRecord(recordId: String, contactId: String) {
+    fun deleteContactRecordsOnly(contactId: String) {
+        viewModelScope.launch {
+            archiveRepo.deleteRecordsForContact(contactId)
+            if (_uiState.value.activeContact?.id == contactId) {
+                loadContactDetail(contactId)
+            }
+        }
+    }
+
+    fun deleteActiveContact(contactId: String) {
+        deleteContact(contactId, navigateBackIfActive = true)
+    }
+
+    fun deleteRecord(recordId: String, contactId: String? = null) {
         viewModelScope.launch {
             archiveRepo.deleteRecord(recordId)
-            loadContactDetail(contactId)
+            val dest = _uiState.value.currentDestination
+            if (dest is ZhiweiDestination.HistoryRecordDetail && dest.record.id == recordId) {
+                navigateBack()
+            }
+            val activeId = contactId ?: _uiState.value.activeContact?.id
+            if (activeId != null && _uiState.value.activeContact?.id == activeId) {
+                loadContactDetail(activeId)
+            }
         }
     }
 
@@ -1256,6 +1287,89 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
 
     fun consumePendingInstallApk() {
         _uiState.update { it.copy(pendingInstallApk = null) }
+    }
+
+    fun markApkInstallLaunched(baselineLastUpdateTimeMs: Long) {
+        installLaunchBaselineLastUpdateTimeMs = baselineLastUpdateTimeMs
+        awaitingApkInstallReturn = true
+    }
+
+    fun onApkInstallerReturned(resultOk: Boolean, currentLastUpdateTimeMs: Long) {
+        reconcilePostInstallCleanup(
+            resultOk = resultOk,
+            currentLastUpdateTimeMs = currentLastUpdateTimeMs,
+        )
+    }
+
+    fun onHostResumedCheckInstalledUpdate(currentLastUpdateTimeMs: Long) {
+        val current = _uiState.value.updateState
+        if (
+            awaitingApkInstallReturn ||
+            current is AppUpdateUiState.ReadyToInstall ||
+            current is AppUpdateUiState.NeedInstallPermission
+        ) {
+            reconcilePostInstallCleanup(
+                resultOk = false,
+                currentLastUpdateTimeMs = currentLastUpdateTimeMs,
+            )
+        }
+    }
+
+    private fun reconcilePostInstallCleanup(
+        resultOk: Boolean,
+        currentLastUpdateTimeMs: Long,
+    ) {
+        val baseline = installLaunchBaselineLastUpdateTimeMs
+        val packageUpdated = baseline != null && baseline > 0L && currentLastUpdateTimeMs > baseline
+        val current = _uiState.value.updateState
+        val (release, apkFile) = when (current) {
+            is AppUpdateUiState.ReadyToInstall -> current.release to current.apkFile
+            is AppUpdateUiState.NeedInstallPermission -> current.release to current.apkFile
+            else -> null to null
+        }
+
+        val targetAlreadyInstalled = release != null &&
+            !UpdateVersionParser.isNewerVersion(release.versionName, BuildConfig.VERSION_NAME)
+        val installSucceeded = resultOk || packageUpdated || targetAlreadyInstalled
+
+        if (installSucceeded) {
+            awaitingApkInstallReturn = false
+            installLaunchBaselineLastUpdateTimeMs = null
+            viewModelScope.launch(Dispatchers.IO) {
+                val cleanup = appUpdateManager.cleanupAfterInstall(
+                    apkFile = apkFile,
+                    targetVersionName = release?.versionName,
+                    installedVersionName = BuildConfig.VERSION_NAME,
+                    installSucceeded = true,
+                )
+                Log.i(
+                    TAG,
+                    "Post-install APK cleanup deletedFiles=${cleanup.deletedFiles} freedBytes=${cleanup.freedBytes}",
+                )
+            }
+            if (release != null) {
+                _uiState.update {
+                    it.copy(
+                        updateState = AppUpdateUiState.UpToDate(
+                            currentVersion = BuildConfig.VERSION_NAME,
+                            latestTag = release.tagName,
+                        ),
+                        pendingInstallApk = null,
+                    )
+                }
+            }
+            return
+        }
+
+        awaitingApkInstallReturn = false
+        if (apkFile != null && !apkFile.exists()) {
+            _uiState.update {
+                it.copy(
+                    updateState = AppUpdateUiState.Idle,
+                    pendingInstallApk = null,
+                )
+            }
+        }
     }
 
     override fun onCleared() {

@@ -29,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -93,6 +94,7 @@ fun ContactDetailScreen(
     onDeleteRecord: (String) -> Unit,
     onReassignRecord: (recordId: String, targetContactId: String, happenedAtMs: Long, memo: String?) -> Unit,
     modifier: Modifier = Modifier,
+    onClearContactRecords: () -> Unit = {},
 ) {
     val reduceMotion = rememberReduceMotion()
     val scope = rememberCoroutineScope()
@@ -108,7 +110,9 @@ fun ContactDetailScreen(
     var showMenu by remember { mutableStateOf(false) }
     var showEditContactDialog by remember { mutableStateOf(false) }
     var showDeleteContactDialog by remember { mutableStateOf(false) }
+    var showClearRecordsDialog by remember { mutableStateOf(false) }
     var recordToManage by remember { mutableStateOf<AnalysisRecord?>(null) }
+    var recordPendingDelete by remember { mutableStateOf<AnalysisRecord?>(null) }
 
     // Initial subtle entry reveal (~500ms), or instant if Reduce Motion is enabled
     LaunchedEffect(recordsAscending.size, reduceMotion) {
@@ -174,6 +178,15 @@ fun ContactDetailScreen(
                                     showEditContactDialog = true
                                 },
                             )
+                            if (recordsAscending.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text("清空该联系人全部记录（保留档案）", color = ZhiweiPalette.CinnabarError) },
+                                    onClick = {
+                                        showMenu = false
+                                        showClearRecordsDialog = true
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("删除该联系人档案", color = ZhiweiPalette.CinnabarError) },
                                 onClick = {
@@ -498,7 +511,7 @@ fun ContactDetailScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
@@ -542,6 +555,17 @@ fun ContactDetailScreen(
                         }
                         TextButton(onClick = { recordToManage = rec }) {
                             Text("管理", style = MaterialTheme.typography.labelSmall, color = ZhiweiPalette.StoneMuted)
+                        }
+                        IconButton(
+                            onClick = { recordPendingDelete = rec },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "删除该条记录",
+                                tint = ZhiweiPalette.StoneMuted,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     }
                 }
@@ -611,6 +635,37 @@ fun ContactDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showEditContactDialog = false }) {
+                    Text("取消", color = ZhiweiPalette.WarmGraphite)
+                }
+            },
+        )
+    }
+
+    if (showClearRecordsDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearRecordsDialog = false },
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = { Text("清空该联系人全部记录？", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    text = "将永久删除「${contact.displayName}」名下全部 ${recordsAscending.size} 条历史记录，并擦除数据库空闲页；联系人名称与别名会保留。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ZhiweiPalette.WarmGraphite,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearRecordsDialog = false
+                        onClearContactRecords()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ZhiweiPalette.CinnabarError),
+                ) {
+                    Text("确认清空记录")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearRecordsDialog = false }) {
                     Text("取消", color = ZhiweiPalette.WarmGraphite)
                 }
             },
@@ -698,8 +753,8 @@ fun ContactDetailScreen(
                     )
                     TextButton(
                         onClick = {
-                            onDeleteRecord(managing.id)
                             recordToManage = null
+                            recordPendingDelete = managing
                         },
                     ) {
                         Text("删除该条记录（保留联系人）", color = ZhiweiPalette.CinnabarError)
@@ -720,6 +775,41 @@ fun ContactDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { recordToManage = null }) {
+                    Text("取消", color = ZhiweiPalette.WarmGraphite)
+                }
+            },
+        )
+    }
+
+    val pendingDelete = recordPendingDelete
+    if (pendingDelete != null) {
+        val dateText = remember(pendingDelete.happenedAtMs) {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(pendingDelete.happenedAtMs))
+        }
+        AlertDialog(
+            onDismissRequest = { recordPendingDelete = null },
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = { Text("删除该条历史记录？", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    text = "将永久删除「${contact.displayName}」在 $dateText 的记录（${pendingDelete.engagementScore.roundToInt()} 分 · ${pendingDelete.patternId.displayName}），并擦除数据库空闲页，保留联系人档案。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ZhiweiPalette.WarmGraphite,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteRecord(pendingDelete.id)
+                        recordPendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ZhiweiPalette.CinnabarError),
+                ) {
+                    Text("确认删除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { recordPendingDelete = null }) {
                     Text("取消", color = ZhiweiPalette.WarmGraphite)
                 }
             },

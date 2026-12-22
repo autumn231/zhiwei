@@ -1,5 +1,6 @@
 package app.zhiwei.chatreview
 
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -43,6 +44,7 @@ import app.zhiwei.chatreview.core.share.WechatShareTextParser
 import app.zhiwei.chatreview.core.storage.SqlCipherArchiveRepository
 import app.zhiwei.chatreview.feature.settings.AppUpdateManager
 import app.zhiwei.chatreview.feature.settings.UpdateLinks
+import app.zhiwei.chatreview.feature.settings.UpdatePackageReplacedReceiver
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -183,6 +185,114 @@ class ZhiweiOnDeviceVerificationTest {
             repo.wipeAllData()
             assertFalse("DB file must be removed after wipeAllData", repo.hasDatabaseOnDisk())
             Log.i(TAG, "SQLCIPHER_PRIVACY_GATE=PASSED dbBytes=${dbBytes.size}")
+        }
+    }
+
+    @Test
+    fun verifyHistorySelectiveDeleteAndUpdateApkImmediateCleanupOnArm64() {
+        runBlocking {
+            val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+            val repo = SqlCipherArchiveRepository(ctx)
+            repo.wipeAllData()
+
+            val now = System.currentTimeMillis()
+            val c1 = repo.createContact("林夏", RelationTag.CRUSH, avatarColorIndex = 0)
+            val c2 = repo.createContact("陈叙", RelationTag.FRIEND, avatarColorIndex = 1)
+            val c3 = repo.createContact("周明远", RelationTag.DATING, avatarColorIndex = 2)
+
+            fun mkRec(id: String, cid: String, score: Float) = AnalysisRecord(
+                id = id,
+                contactId = cid,
+                happenedAtMs = now,
+                createdAtMs = now,
+                engagementScore = score,
+                warmthScore = 56f,
+                closingProb = 0.08f,
+                sarcasmProb = 0.04f,
+                gateApplied = false,
+                patternId = PatternId.POSITIVE_MOMENTUM,
+                turnCount = 6,
+                otherTurnCount = 3,
+                isShortDialogue = false,
+                modelVersion = "v5-w4a32-8k",
+            )
+
+            repo.insertRecord(mkRec("r1", c1.id, 62f))
+            repo.insertRecord(mkRec("r2", c1.id, 70f))
+            repo.insertRecord(mkRec("r3", c2.id, 55f))
+            repo.insertRecord(mkRec("r4", c2.id, 60f))
+            repo.insertRecord(mkRec("r5", c3.id, 44f))
+            assertEquals(5, repo.allRecords.value.size)
+
+            // 1. Single-record delete removes only the targeted record
+            repo.deleteRecord("r1")
+            assertEquals(listOf("r2"), repo.getRecordsForContact(c1.id).map { it.id })
+            assertEquals(4, repo.allRecords.value.size)
+
+            // 2. Delete all records for a contact while preserving contact profile
+            val clearedCount = repo.deleteRecordsForContact(c2.id)
+            assertEquals(2, clearedCount)
+            assertTrue(repo.getRecordsForContact(c2.id).isEmpty())
+            assertTrue("Contact profile c2 must remain after clearing records", repo.getContactById(c2.id) != null)
+            assertEquals(2, repo.allRecords.value.size)
+
+            // 3. Delete contact profile cascades its records without affecting remaining contacts
+            repo.deleteContact(c3.id)
+            assertTrue(repo.getContactById(c3.id) == null)
+            assertTrue(repo.getRecordsForContact(c3.id).isEmpty())
+            assertEquals(listOf("r2"), repo.allRecords.value.map { it.id })
+
+            // 4. One-click wipe-all still removes DB file completely
+            repo.wipeAllData()
+            assertFalse("DB file must be removed after wipeAllData", repo.hasDatabaseOnDisk())
+
+            // 5. Verify UpdatePackageReplacedReceiver manifest registration (non-exported) & immediate APK cleanup
+            val pm = ctx.packageManager
+            val receiverInfo = pm.getReceiverInfo(
+                ComponentName(ctx, UpdatePackageReplacedReceiver::class.java),
+                0,
+            )
+            assertFalse("UpdatePackageReplacedReceiver must not be exported", receiverInfo.exported)
+            val resolved = pm.queryBroadcastReceivers(
+                Intent(Intent.ACTION_MY_PACKAGE_REPLACED).setPackage(ctx.packageName),
+                0,
+            )
+            assertTrue(
+                "MY_PACKAGE_REPLACED must resolve to UpdatePackageReplacedReceiver",
+                resolved.any { it.activityInfo.name == UpdatePackageReplacedReceiver::class.java.name },
+            )
+
+            val updatesDir = File(ctx.cacheDir, "updates").apply { mkdirs() }
+            val probeApk = File(updatesDir, "zhiwei-v1.2.2-probe.apk").apply {
+                writeBytes(ByteArray(4096) { 0x50 })
+            }
+            val probePart = File(updatesDir, "zhiwei-v1.2.2-probe.apk.part").apply {
+                writeBytes(ByteArray(512) { 0x4B })
+            }
+            try {
+                UpdatePackageReplacedReceiver().onReceive(ctx, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+                assertFalse("Probe APK must be deleted immediately by receiver", probeApk.exists())
+                assertFalse("Probe .part must be deleted immediately by receiver", probePart.exists())
+
+                val probeApk2 = File(updatesDir, "zhiwei-v1.2.2-probe2.apk").apply {
+                    writeBytes(ByteArray(2048) { 0x33 })
+                }
+                val mgr = AppUpdateManager.createDefault(ctx)
+                val cleanupRes = mgr.cleanupAfterInstall(
+                    apkFile = probeApk2,
+                    targetVersionName = "1.2.2",
+                    installedVersionName = "1.2.1",
+                    installSucceeded = true,
+                )
+                assertEquals(1, cleanupRes.deletedFiles)
+                assertEquals(2048L, cleanupRes.freedBytes)
+                assertFalse("Probe APK2 must be deleted immediately on install success", probeApk2.exists())
+            } finally {
+                probeApk.delete()
+                probePart.delete()
+            }
+
+            Log.i(TAG, "V122_CLEANUP_GATE=PASSED singleDelete=ok contactClear=2 contactDelete=ok wipeAll=ok apkCleanup=ok")
         }
     }
 

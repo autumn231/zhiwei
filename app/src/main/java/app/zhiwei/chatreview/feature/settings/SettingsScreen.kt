@@ -1,5 +1,6 @@
 package app.zhiwei.chatreview.feature.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -20,12 +21,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -52,6 +57,7 @@ import app.zhiwei.chatreview.BuildConfig
 import app.zhiwei.chatreview.core.aidraft.AiDraftConfig
 import app.zhiwei.chatreview.core.aidraft.LlmProviderPreset
 import app.zhiwei.chatreview.core.model.ArchivePromptMode
+import app.zhiwei.chatreview.core.model.ContactSummary
 import app.zhiwei.chatreview.core.model.ModelAssetStatus
 import app.zhiwei.chatreview.core.model.StorageMode
 import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
@@ -89,10 +95,16 @@ fun SettingsScreen(
     onSetAiDraftEnabled: (Boolean) -> Unit = {},
     onSaveAiDraftConfig: (LlmProviderPreset, String, String, String?) -> Unit = { _, _, _, _ -> },
     onClearAiDraftApiKey: () -> Unit = {},
+    contacts: List<ContactSummary> = emptyList(),
+    totalRecordCount: Int = 0,
+    onOpenContactsManagement: () -> Unit = {},
+    onDeleteContactHistory: (contactId: String, removeContact: Boolean) -> Unit = { _, _ -> },
 ) {
     var showArchiveModeDialog by remember { mutableStateOf(false) }
     var showStorageModeDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
+    var showManageHistoryDialog by remember { mutableStateOf(false) }
+    var contactPendingDelete by remember { mutableStateOf<ContactSummary?>(null) }
     var showWipeConfirmDialog by remember { mutableStateOf(false) }
     var showDisclaimerDialog by remember { mutableStateOf(false) }
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
@@ -191,6 +203,17 @@ fun SettingsScreen(
                     subtitle = "经系统文件选择器导出明文 JSON / CSV",
                     trailingText = "导出 ›",
                     onClick = { showExportDialog = true },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                SettingRow(
+                    title = "按联系人 / 单条删除历史",
+                    subtitle = if (contacts.isEmpty() && totalRecordCount == 0) {
+                        "当前暂无已保存的加密历史记录"
+                    } else {
+                        "共 ${contacts.size} 位联系人 · $totalRecordCount 条记录 · 支持按人删或逐条删"
+                    },
+                    trailingText = "管理 ›",
+                    onClick = { showManageHistoryDialog = true },
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
                 SettingRow(
@@ -471,6 +494,158 @@ fun SettingsScreen(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { showExportDialog = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (showManageHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showManageHistoryDialog = false },
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = { Text("按联系人 / 单条删除历史", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "可在此按联系人批量删除历史记录，或前往加密档案页的时间线逐条删除单条记录。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ZhiweiPalette.WarmGraphite,
+                    )
+                    if (contacts.isEmpty()) {
+                        Text(
+                            text = if (totalRecordCount > 0) {
+                                "当前仅有 $totalRecordCount 条未分组记录，请前往加密档案页逐条管理。"
+                            } else {
+                                "暂无可清理的联系人档案或历史记录。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ZhiweiPalette.StoneMuted,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ZhiweiPalette.LinenLow)
+                                .padding(12.dp),
+                        )
+                    } else {
+                        contacts.forEach { summary ->
+                            PaperCard(
+                                containerColor = ZhiweiPalette.LinenLow,
+                                borderColor = ZhiweiPalette.InkOutline,
+                                cornerRadius = 12.dp,
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = summary.contact.displayName,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = ZhiweiPalette.CharcoalInk,
+                                        )
+                                        Text(
+                                            text = "${summary.contact.relationTag.label} · ${summary.recordCount} 条记录",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ZhiweiPalette.StoneMuted,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { contactPendingDelete = summary },
+                                        modifier = Modifier.size(48.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Delete,
+                                            contentDescription = "删除「${summary.contact.displayName}」历史或档案",
+                                            tint = ZhiweiPalette.CinnabarError,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                OutlinedButton(
+                    onClick = {
+                        showManageHistoryDialog = false
+                        onOpenContactsManagement()
+                    },
+                ) {
+                    Text("去档案页逐条删除", color = ZhiweiPalette.SagePrimary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showManageHistoryDialog = false }) {
+                    Text("关闭", color = ZhiweiPalette.WarmGraphite)
+                }
+            },
+        )
+    }
+
+    val pendingContact = contactPendingDelete
+    if (pendingContact != null) {
+        AlertDialog(
+            onDismissRequest = { contactPendingDelete = null },
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = {
+                Text(
+                    text = "按联系人删除「${pendingContact.contact.displayName}」？",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (pendingContact.recordCount > 0) {
+                            "该联系人名下共有 ${pendingContact.recordCount} 条加密历史记录。删除后立即执行数据库空闲页擦除，不可恢复。"
+                        } else {
+                            "将永久删除「${pendingContact.contact.displayName}」的空白联系人档案，不可恢复。"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ZhiweiPalette.WarmGraphite,
+                    )
+                    if (pendingContact.recordCount > 0) {
+                        OutlinedButton(
+                            onClick = {
+                                onDeleteContactHistory(pendingContact.contact.id, false)
+                                contactPendingDelete = null
+                            },
+                            border = BorderStroke(1.dp, ZhiweiPalette.CinnabarError.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "仅清空 ${pendingContact.recordCount} 条记录（保留档案）",
+                                color = ZhiweiPalette.CinnabarError,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteContactHistory(pendingContact.contact.id, true)
+                        contactPendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ZhiweiPalette.CinnabarError),
+                ) {
+                    Text(if (pendingContact.recordCount > 0) "删除联系人及全部记录" else "删除联系人档案")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { contactPendingDelete = null }) {
+                    Text("取消", color = ZhiweiPalette.WarmGraphite)
+                }
             },
         )
     }
@@ -977,7 +1152,7 @@ internal fun InAppUpdateDialogContent(
 
             is AppUpdateUiState.ReadyToInstall -> {
                 Text(
-                    text = "新版安装包 ${updateState.release.tagName} 已下载校验完成，可立即安装。",
+                    text = "新版安装包 ${updateState.release.tagName} 已下载校验完成，可立即安装；安装完成后会自动清理本机安装包缓存。",
                     style = MaterialTheme.typography.bodySmall,
                     color = ZhiweiPalette.OnCeladonContainer,
                     modifier = Modifier

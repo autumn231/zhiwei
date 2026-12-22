@@ -27,10 +27,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -94,8 +99,10 @@ fun ResultScreen(
     onOpenAiSettings: () -> Unit = {},
     isExportingResultGif: Boolean = false,
     onShareResultGif: (() -> Unit)? = null,
+    onDeleteHistoryRecord: (() -> Unit)? = null,
 ) {
     var detailsExpanded by rememberSaveable { mutableStateOf(initialDetailsExpanded) }
+    var showDeleteHistoryDialog by remember { mutableStateOf(false) }
 
     val accentColor = when (conclusion.pattern.tone) {
         ToneCategory.POSITIVE -> ZhiweiPalette.SagePrimary
@@ -111,22 +118,37 @@ fun ResultScreen(
                 title = if (isHistorySnapshot) "历史好感度详情" else "好感度结果",
                 onBack = onBack,
                 trailing = {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = ZhiweiPalette.OatContainer,
-                        modifier = Modifier.padding(end = 8.dp),
-                    ) {
-                        val badge = if (conclusion.isShortDialogue) {
-                            "${output.turnCount} 轮 · 短片段参考"
-                        } else {
-                            "${output.turnCount} 轮 · 本机离线"
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ZhiweiPalette.OatContainer,
+                            modifier = Modifier.padding(end = if (isHistorySnapshot && onDeleteHistoryRecord != null) 2.dp else 8.dp),
+                        ) {
+                            val badge = if (conclusion.isShortDialogue) {
+                                "${output.turnCount} 轮 · 短片段参考"
+                            } else {
+                                "${output.turnCount} 轮 · 本机离线"
+                            }
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ZhiweiPalette.WarmGraphite,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
                         }
-                        Text(
-                            text = badge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ZhiweiPalette.WarmGraphite,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        )
+                        if (isHistorySnapshot && onDeleteHistoryRecord != null) {
+                            IconButton(
+                                onClick = { showDeleteHistoryDialog = true },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription = "删除此条历史记录",
+                                    tint = ZhiweiPalette.CinnabarError,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                     }
                 },
             )
@@ -591,6 +613,37 @@ fun ResultScreen(
 
             Spacer(Modifier.height(10.dp))
         }
+    }
+
+    if (showDeleteHistoryDialog && onDeleteHistoryRecord != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteHistoryDialog = false },
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = { Text("删除此条历史记录？", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    text = "将永久删除这条历史好感度记录（${output.engagementScore.roundToInt()} 分 · ${conclusion.pattern.displayName}），并擦除数据库空闲页，保留联系人档案。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ZhiweiPalette.WarmGraphite,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteHistoryDialog = false
+                        onDeleteHistoryRecord()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ZhiweiPalette.CinnabarError),
+                ) {
+                    Text("确认删除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteHistoryDialog = false }) {
+                    Text("取消", color = ZhiweiPalette.WarmGraphite)
+                }
+            },
+        )
     }
 }
 
