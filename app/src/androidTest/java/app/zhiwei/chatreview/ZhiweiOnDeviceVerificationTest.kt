@@ -297,6 +297,83 @@ class ZhiweiOnDeviceVerificationTest {
     }
 
     @Test
+    fun verifyUpdateApkCancelPreserveAndInstalledVersionCleanupOnArm64() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val updatesDir = File(ctx.cacheDir, "updates").apply { mkdirs() }
+        val mgr = AppUpdateManager.createDefault(ctx)
+        mgr.cleanupCachedApks()
+
+        val probeApk = File(updatesDir, "zhiwei-v1.2.3-cancel-probe.apk").apply {
+            writeBytes(ByteArray(3072) { 0x5A })
+        }
+        val probePart = File(updatesDir, "zhiwei-v1.2.3-cancel-probe.apk.part").apply {
+            writeBytes(ByteArray(512) { 0x2B })
+        }
+        val unrelatedFile = File(updatesDir, "keep-note.txt").apply {
+            writeText("keep")
+        }
+        val probeIntentApk = File(updatesDir, "zhiwei-v1.2.3-intent-probe.apk")
+
+        try {
+            // 1. User cancels install (target 1.2.3 > installed 1.2.2, installSucceeded=false) -> preserve cached APK & .part
+            val cancelRes = mgr.cleanupAfterInstall(
+                apkFile = probeApk,
+                targetVersionName = "1.2.3",
+                installedVersionName = "1.2.2",
+                installSucceeded = false,
+            )
+            assertEquals("Cancel install must not delete any files", 0, cancelRes.deletedFiles)
+            assertEquals("Cancel install must not free any bytes", 0L, cancelRes.freedBytes)
+            assertTrue("Cached APK must be preserved on install cancel", probeApk.exists())
+            assertTrue("Cached .part must be preserved on install cancel", probePart.exists())
+            assertTrue("Unrelated file must be preserved on install cancel", unrelatedFile.exists())
+
+            // 2. Unrelated broadcast action must not delete cached APK
+            UpdatePackageReplacedReceiver().onReceive(ctx, Intent(Intent.ACTION_BOOT_COMPLETED))
+            assertTrue("Cached APK must remain after unrelated broadcast", probeApk.exists())
+            assertTrue("Cached .part must remain after unrelated broadcast", probePart.exists())
+
+            // 3. Installed version already >= targetVersion -> immediate cleanup even when installSucceeded=false
+            val sameVerRes = mgr.cleanupAfterInstall(
+                apkFile = probeApk,
+                targetVersionName = "1.2.2",
+                installedVersionName = "1.2.2",
+                installSucceeded = false,
+            )
+            assertEquals(2, sameVerRes.deletedFiles)
+            assertEquals(3584L, sameVerRes.freedBytes)
+            assertFalse("Cached APK must be deleted when installed >= target", probeApk.exists())
+            assertFalse("Cached .part must be deleted when installed >= target", probePart.exists())
+            assertTrue("Unrelated file must never be deleted by APK cleanup", unrelatedFile.exists())
+
+            // 4. Verify StartActivityForResult install intent contract (no NEW_TASK) & lastUpdateTime probe
+            probeIntentApk.writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x00, 0x00))
+            val forResultIntent = AppUpdateManager.buildInstallIntent(
+                context = ctx,
+                apkFile = probeIntentApk,
+                addNewTaskFlag = false,
+            )
+            assertEquals(0, forResultIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
+            assertTrue(
+                "For-result install intent must grant read URI permission",
+                (forResultIntent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0,
+            )
+            val lastUpdateTime = AppUpdateManager.readInstalledPackageLastUpdateTime(ctx)
+            assertTrue("Installed package lastUpdateTime must be positive", lastUpdateTime > 0L)
+
+            Log.i(
+                TAG,
+                "V122_CANCEL_PRESERVE_GATE=PASSED cancelPreserved=ok unrelatedBroadcastIgnored=ok sameVersionCleaned=${sameVerRes.deletedFiles} lastUpdateTime=$lastUpdateTime",
+            )
+        } finally {
+            probeApk.delete()
+            probePart.delete()
+            unrelatedFile.delete()
+            probeIntentApk.delete()
+        }
+    }
+
+    @Test
     fun verifyAiKeyVaultEncryptionAndAnimatedGifExportOnArm64() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
 
