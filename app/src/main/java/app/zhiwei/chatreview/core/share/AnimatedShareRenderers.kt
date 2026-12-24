@@ -30,7 +30,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private fun easeOutCubic(t: Float): Float {
+internal fun easeOutCubic(t: Float): Float {
     val c = t.coerceIn(0f, 1f)
     return 1f - (1f - c).pow(3)
 }
@@ -526,6 +526,14 @@ object ResultShareGifRenderer {
     private const val FRAME_DELAY_CS = 6
     private const val SETTLE_DELAY_CS = 8
     private const val FINAL_HOLD_CS = 200
+
+    /** Shared bloom duration (ms) matching the exported result GIF: 18 frames * 60ms = 1080ms. */
+    const val BLOOM_DURATION_MS: Int = BLOOM_FRAMES * FRAME_DELAY_CS * 10
+
+    /** Shared settle pulse duration (ms) matching the exported result GIF: 2 frames * 80ms = 160ms. */
+    const val SETTLE_DURATION_MS: Int = SETTLE_FRAMES * SETTLE_DELAY_CS * 10
+
+    fun easeOutProgress(t: Float): Float = easeOutCubic(t)
 
     fun renderFrame(
         output: InferenceOutput,

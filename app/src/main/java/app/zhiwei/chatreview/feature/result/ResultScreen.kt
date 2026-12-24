@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,11 +53,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.zhiwei.chatreview.core.aidraft.AiDraftConfig
 import app.zhiwei.chatreview.core.aidraft.ReplyDraftStyle
 import app.zhiwei.chatreview.core.model.InferenceOutput
@@ -68,6 +75,7 @@ import app.zhiwei.chatreview.ui.components.PaperCard
 import app.zhiwei.chatreview.ui.components.SoftTagChip
 import app.zhiwei.chatreview.ui.components.TonePill
 import app.zhiwei.chatreview.ui.components.ZhiweiTopBar
+import app.zhiwei.chatreview.ui.components.rememberResultEntranceState
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -103,6 +111,9 @@ fun ResultScreen(
 ) {
     var detailsExpanded by rememberSaveable { mutableStateOf(initialDetailsExpanded) }
     var showDeleteHistoryDialog by remember { mutableStateOf(false) }
+
+    val entrance = rememberResultEntranceState(key = output)
+    val animatedScore = (output.engagementScore * entrance.bloomProgress).roundToInt()
 
     val accentColor = when (conclusion.pattern.tone) {
         ToneCategory.POSITIVE -> ZhiweiPalette.SagePrimary
@@ -278,7 +289,10 @@ fun ResultScreen(
                     ) {
                         Text(
                             text = conclusion.headline,
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                lineHeight = 27.sp,
+                                letterSpacing = 0.15.sp,
+                            ),
                             color = ZhiweiPalette.CharcoalInk,
                             modifier = Modifier.weight(1f),
                         )
@@ -290,20 +304,40 @@ fun ResultScreen(
                                 .background(ZhiweiPalette.InkOutline),
                         )
                         Spacer(Modifier.width(12.dp))
+                        val scoreStyle = MaterialTheme.typography.displaySmall.copy(
+                            lineHeight = 40.sp,
+                            letterSpacing = (-0.5).sp,
+                        )
                         Column(horizontalAlignment = Alignment.End) {
                             Row(verticalAlignment = Alignment.Bottom) {
-                                Text(
-                                    text = "${output.engagementScore.roundToInt()}",
-                                    style = MaterialTheme.typography.displaySmall,
-                                    color = accentColor,
-                                )
+                                Box(contentAlignment = Alignment.BottomEnd) {
+                                    // Invisible target score preserves exact width so count-up causes zero layout shift
+                                    Text(
+                                        text = "${output.engagementScore.roundToInt()}",
+                                        style = scoreStyle,
+                                        modifier = Modifier
+                                            .alpha(0f)
+                                            .clearAndSetSemantics {},
+                                    )
+                                    Text(
+                                        text = "$animatedScore",
+                                        style = scoreStyle,
+                                        color = accentColor,
+                                        modifier = Modifier.semantics {
+                                            contentDescription = "好感度指数 ${output.engagementScore.roundToInt()} 分"
+                                        },
+                                    )
+                                }
                                 Text(
                                     text = "/100",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFeatureSettings = "tnum",
+                                    ),
                                     color = ZhiweiPalette.StoneMuted,
-                                    modifier = Modifier.padding(bottom = 6.dp, start = 2.dp),
+                                    modifier = Modifier.padding(bottom = 5.dp, start = 2.dp),
                                 )
                             }
+                            Spacer(Modifier.height(2.dp))
                             if (output.gateApplied) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
@@ -330,7 +364,7 @@ fun ResultScreen(
                         Spacer(Modifier.height(10.dp))
                         Text(
                             text = conclusion.shortDialogueNote,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                             color = ZhiweiPalette.OnTerracottaContainer,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -340,12 +374,12 @@ fun ResultScreen(
                         )
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
                     HorizontalDivider(color = ZhiweiPalette.InkOutline)
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = ConclusionRuleEngine.BOUNDARY_DISCLAIMER,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 17.sp),
                         color = ZhiweiPalette.StoneMuted,
                     )
                 }
@@ -357,26 +391,32 @@ fun ResultScreen(
                 borderColor = ZhiweiPalette.InkOutline,
                 cornerRadius = 18.dp,
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = "好感度信号分布",
                             style = MaterialTheme.typography.titleMedium,
                             color = ZhiweiPalette.CharcoalInk,
+                            modifier = Modifier.weight(1f),
                         )
                         if (conclusion.warmthDeltaBadge != null) {
                             Text(
                                 text = conclusion.warmthDeltaBadge,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                ),
                                 color = accentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
 
                     InteractionTriangleSection(
                         engagementScore = output.engagementScore,
@@ -385,13 +425,15 @@ fun ResultScreen(
                         tone = conclusion.pattern.tone,
                         closingLevel = conclusion.closingLevel,
                         sarcasmLevel = conclusion.sarcasmLevel,
+                        revealProgress = entrance.bloomProgress,
+                        settlePulseProgress = entrance.settlePulseProgress,
                     )
 
                     if (conclusion.warmthGapWarning != null) {
                         Spacer(Modifier.height(10.dp))
                         Text(
                             text = conclusion.warmthGapWarning,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                             color = ZhiweiPalette.OnTerracottaContainer,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -408,8 +450,9 @@ fun ResultScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = 44.dp)
                             .clickable { detailsExpanded = !detailsExpanded }
-                            .padding(top = 12.dp, bottom = 2.dp),
+                            .padding(top = 8.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -523,13 +566,16 @@ fun ResultScreen(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = conclusion.recommendedStance,
-                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 24.sp,
+                            ),
                             color = ZhiweiPalette.CharcoalInk,
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
                             text = "· 避坑提醒：${conclusion.pitfallReminder}",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                             color = ZhiweiPalette.WarmGraphite,
                         )
                     }
@@ -559,8 +605,8 @@ fun ResultScreen(
                     cornerRadius = 14.dp,
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
                             text = "客观对话观察",
@@ -570,7 +616,7 @@ fun ResultScreen(
                         conclusion.observations.forEach { obs ->
                             Text(
                                 text = "• $obs",
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                                 color = ZhiweiPalette.WarmGraphite,
                             )
                         }

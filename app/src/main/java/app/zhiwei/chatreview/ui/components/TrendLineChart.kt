@@ -147,12 +147,27 @@ fun InteractiveTrendChart(
             drawRect(ZhiweiPalette.BandNeutral, Offset(plotLeft, y60), Size(plotW, y45 - y60))
             drawRect(ZhiweiPalette.BandLow, Offset(plotLeft, y45), Size(plotW, plotBottom - y45))
 
-            val axisStyle = TextStyle(color = ZhiweiPalette.StoneMuted, fontSize = 10.sp)
-            drawText(textMeasurer, "60", Offset(6.dp.toPx(), y60 - 7.dp.toPx()), axisStyle)
-            drawText(textMeasurer, "45", Offset(6.dp.toPx(), y45 - 7.dp.toPx()), axisStyle)
-            drawText(textMeasurer, "积极 60+", Offset(plotLeft + 6.dp.toPx(), plotTop + 4.dp.toPx()), axisStyle)
-            drawText(textMeasurer, "平稳", Offset(plotRight - 28.dp.toPx(), (y60 + y45) / 2f - 6.dp.toPx()), axisStyle)
-            drawText(textMeasurer, "偏淡", Offset(plotRight - 28.dp.toPx(), plotBottom - 16.dp.toPx()), axisStyle)
+            val axisStyle = TextStyle(
+                color = ZhiweiPalette.StoneMuted,
+                fontSize = 10.5.sp,
+                fontFeatureSettings = "tnum",
+            )
+            val m60 = textMeasurer.measure("60", axisStyle)
+            val m45 = textMeasurer.measure("45", axisStyle)
+            drawText(m60, topLeft = Offset((plotLeft - m60.size.width - 6.dp.toPx()).coerceAtLeast(2.dp.toPx()), y60 - m60.size.height / 2f))
+            drawText(m45, topLeft = Offset((plotLeft - m45.size.width - 6.dp.toPx()).coerceAtLeast(2.dp.toPx()), y45 - m45.size.height / 2f))
+
+            val bandLabelStyle = TextStyle(
+                color = ZhiweiPalette.StoneMuted.copy(alpha = 0.9f),
+                fontSize = 10.sp,
+            )
+            val mPos = textMeasurer.measure("积极 60+", bandLabelStyle)
+            val mMid = textMeasurer.measure("平稳", bandLabelStyle)
+            val mLow = textMeasurer.measure("偏淡", bandLabelStyle)
+            drawText(mPos, topLeft = Offset(plotLeft + 6.dp.toPx(), plotTop + 5.dp.toPx()))
+            // Place right-side band labels clear of the rightmost node's vertical cursor guide (at plotRight - 10dp)
+            drawText(mMid, topLeft = Offset(plotRight - mMid.size.width - 18.dp.toPx(), (y60 + y45) / 2f - mMid.size.height / 2f))
+            drawText(mLow, topLeft = Offset(plotRight - mLow.size.width - 18.dp.toPx(), plotBottom - mLow.size.height - 5.dp.toPx()))
 
             if (recordsAscending.isEmpty()) return@Canvas
 
@@ -351,8 +366,9 @@ fun InteractiveTrendChart(
                         }
                         val style = TextStyle(
                             color = if (isSelected) ZhiweiPalette.CharcoalInk else ZhiweiPalette.StoneMuted,
-                            fontSize = 10.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            fontSize = 10.5.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            fontFeatureSettings = "tnum",
                         )
                         val m = textMeasurer.measure(xText, style)
                         val tx = (x - m.size.width / 2f).coerceIn(plotLeft, size.width - m.size.width - 4.dp.toPx())

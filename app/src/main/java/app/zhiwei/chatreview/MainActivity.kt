@@ -25,9 +25,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.zhiwei.chatreview.core.dialogue.DialogueParser
+import app.zhiwei.chatreview.core.model.ContactProfile
 import app.zhiwei.chatreview.core.model.InferenceOutput
 import app.zhiwei.chatreview.core.model.ReviewConclusion
 import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
@@ -43,6 +45,7 @@ import app.zhiwei.chatreview.feature.review.ReviewScreen
 import app.zhiwei.chatreview.feature.settings.AppUpdateManager
 import app.zhiwei.chatreview.feature.settings.SettingsScreen
 import app.zhiwei.chatreview.feature.settings.UpdateLinks
+import app.zhiwei.chatreview.ui.components.ZhiweiPageTransitionContainer
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
 import app.zhiwei.chatreview.ui.theme.ZhiweiTheme
 import kotlinx.coroutines.Dispatchers
@@ -335,241 +338,269 @@ private fun ZhiweiAppHost(
         onInstallApk(apk)
     }
 
+    // Keep last non-null result/contact snapshot so exit fade-out never flickers blank when state resets
+    var lastRenderedResult by remember { mutableStateOf<Pair<InferenceOutput, ReviewConclusion>?>(null) }
+    var lastRenderedContact by remember { mutableStateOf<ContactProfile?>(null) }
+    LaunchedEffect(uiState.inferenceOutput, uiState.conclusion) {
+        val o = uiState.inferenceOutput
+        val c = uiState.conclusion
+        if (o != null && c != null) {
+            lastRenderedResult = o to c
+        }
+    }
+    LaunchedEffect(uiState.activeContact) {
+        uiState.activeContact?.let { lastRenderedContact = it }
+    }
+
     BackHandler(enabled = uiState.backStack.size > 1) {
         viewModel.navigateBack()
     }
 
-    when (val dest = uiState.currentDestination) {
-        ZhiweiDestination.Home -> {
-            ImportScreen(
-                recentContacts = uiState.contacts.take(3),
-                totalContactCount = uiState.contacts.size,
-                modelStatus = uiState.modelStatus,
-                isOcrProcessing = uiState.isOcrProcessing,
-                errorBanner = uiState.errorBanner,
-                onDismissError = viewModel::dismissError,
-                onPickScreenshots = onPickScreenshots,
-                onSubmitPastedText = viewModel::importPastedText,
-                onOpenContacts = { viewModel.navigateTo(ZhiweiDestination.Contacts) },
-                onOpenContactDetail = { cid -> viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) },
-                onOpenSettings = { viewModel.navigateTo(ZhiweiDestination.Settings) },
-            )
-        }
-
-        ZhiweiDestination.Review -> {
-            ReviewScreen(
-                turns = uiState.reviewTurns,
-                filteredItems = uiState.filteredOcrItems,
-                detectedHeaderTitle = uiState.detectedHeaderTitle,
-                isLikelyGroupChat = uiState.isLikelyGroupChat,
-                isAnalyzing = uiState.isAnalyzing,
-                onBack = { viewModel.navigateBack() },
-                onReset = viewModel::resetReviewTurns,
-                onFlipAllSpeakers = viewModel::flipAllSpeakers,
-                onSetTurnSpeaker = viewModel::setTurnSpeaker,
-                onEditTurnText = viewModel::editTurnText,
-                onMergeWithPrevious = viewModel::mergeTurnWithPrevious,
-                onSplitTurn = viewModel::splitTurn,
-                onDeleteTurn = viewModel::deleteTurn,
-                onAddTurn = viewModel::addTurn,
-                onRestoreFilteredItem = viewModel::restoreFilteredItem,
-                onStartAnalysis = viewModel::startAnalysis,
-                rawSharedText = uiState.rawSharedText,
-                shareParseConfidence = uiState.shareParseConfidence,
-                shareParseSummary = uiState.shareParseSummary,
-                shareFallbackReason = uiState.shareFallbackReason,
-                pendingSpeakerCandidates = uiState.pendingSpeakerCandidates,
-                showRawShareTextEditor = uiState.showRawShareTextEditor,
-                onAssignSelfSpeaker = viewModel::assignSelfSpeaker,
-                onAssignSingleSpeakerAsOther = viewModel::assignSingleSpeakerAsOther,
-                onToggleRawShareTextEditor = viewModel::toggleRawShareTextEditor,
-                onReparseRawSharedText = viewModel::reparseRawSharedText,
-            )
-        }
-
-        ZhiweiDestination.Result -> {
-            val output = uiState.inferenceOutput
-            val conclusion = uiState.conclusion
-            if (output != null && conclusion != null) {
-                val suggestion = remember(
-                    uiState.detectedHeaderTitle,
-                    uiState.isLikelyGroupChat,
-                    uiState.contacts,
-                ) {
-                    viewModel.computeContactSuggestion()
-                }
-                val suggestedButtonName = suggestion.matchedContact?.displayName
-                    ?: suggestion.detectedTitle?.takeIf { !suggestion.isLikelyGroupChat }
-
-                ResultScreen(
-                    output = output,
-                    conclusion = conclusion,
-                    suggestedContactName = suggestedButtonName,
-                    isHistorySnapshot = false,
-                    isAlreadyArchived = uiState.isCurrentResultArchived,
-                    archivedToastText = uiState.archivedToastText,
-                    onBack = { viewModel.navigateBack() },
-                    onEditDialogue = { viewModel.navigateBack() },
-                    onOpenArchiveSheet = { viewModel.setArchiveSheetVisible(true) },
-                    onOpenArchivedTrend = uiState.archivedContactId?.let { cid ->
-                        { viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) }
-                    },
-                    onStartNewReview = viewModel::returnHomeFresh,
-                    aiDraftConfig = uiState.aiDraftConfig,
-                    aiDraftStyle = uiState.aiDraftStyle,
-                    aiDraftText = uiState.aiDraftText,
-                    isGeneratingAiDraft = uiState.isGeneratingAiDraft,
-                    aiDraftError = uiState.aiDraftError,
-                    onSelectAiDraftStyle = viewModel::setAiDraftStyle,
-                    onGenerateAiDraft = viewModel::generateAiReplyDraft,
-                    onEditAiDraftText = viewModel::updateAiDraftText,
-                    onOpenAiSettings = { viewModel.navigateTo(ZhiweiDestination.Settings) },
-                    isExportingResultGif = isExportingShareGif,
-                    onShareResultGif = { onShareResultGif(output, conclusion) },
+    ZhiweiPageTransitionContainer(
+        targetState = uiState.currentDestination,
+        label = "zhiweiDestinationTransition",
+    ) { dest ->
+        when (dest) {
+            ZhiweiDestination.Home -> {
+                ImportScreen(
+                    recentContacts = uiState.contacts.take(3),
+                    totalContactCount = uiState.contacts.size,
+                    modelStatus = uiState.modelStatus,
+                    isOcrProcessing = uiState.isOcrProcessing,
+                    errorBanner = uiState.errorBanner,
+                    onDismissError = viewModel::dismissError,
+                    onPickScreenshots = onPickScreenshots,
+                    onSubmitPastedText = viewModel::importPastedText,
+                    onOpenContacts = { viewModel.navigateTo(ZhiweiDestination.Contacts) },
+                    onOpenContactDetail = { cid -> viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) },
+                    onOpenSettings = { viewModel.navigateTo(ZhiweiDestination.Settings) },
                 )
+            }
 
-                if (uiState.showArchiveSheet) {
-                    ArchiveToContactSheet(
-                        contacts = uiState.contacts,
-                        suggestion = suggestion,
-                        storageMode = uiState.settings.storageMode,
-                        isFirstTimeArchiving = !uiState.settings.hasAcknowledgedArchivePrivacy,
-                        onDismiss = { viewModel.setArchiveSheetVisible(false) },
-                        onOpenSettings = {
-                            viewModel.setArchiveSheetVisible(false)
-                            viewModel.navigateTo(ZhiweiDestination.Settings)
+            ZhiweiDestination.Review -> {
+                ReviewScreen(
+                    turns = uiState.reviewTurns,
+                    filteredItems = uiState.filteredOcrItems,
+                    detectedHeaderTitle = uiState.detectedHeaderTitle,
+                    isLikelyGroupChat = uiState.isLikelyGroupChat,
+                    isAnalyzing = uiState.isAnalyzing,
+                    onBack = { viewModel.navigateBack() },
+                    onReset = viewModel::resetReviewTurns,
+                    onFlipAllSpeakers = viewModel::flipAllSpeakers,
+                    onSetTurnSpeaker = viewModel::setTurnSpeaker,
+                    onEditTurnText = viewModel::editTurnText,
+                    onMergeWithPrevious = viewModel::mergeTurnWithPrevious,
+                    onSplitTurn = viewModel::splitTurn,
+                    onDeleteTurn = viewModel::deleteTurn,
+                    onAddTurn = viewModel::addTurn,
+                    onRestoreFilteredItem = viewModel::restoreFilteredItem,
+                    onStartAnalysis = viewModel::startAnalysis,
+                    rawSharedText = uiState.rawSharedText,
+                    shareParseConfidence = uiState.shareParseConfidence,
+                    shareParseSummary = uiState.shareParseSummary,
+                    shareFallbackReason = uiState.shareFallbackReason,
+                    pendingSpeakerCandidates = uiState.pendingSpeakerCandidates,
+                    showRawShareTextEditor = uiState.showRawShareTextEditor,
+                    onAssignSelfSpeaker = viewModel::assignSelfSpeaker,
+                    onAssignSingleSpeakerAsOther = viewModel::assignSingleSpeakerAsOther,
+                    onToggleRawShareTextEditor = viewModel::toggleRawShareTextEditor,
+                    onReparseRawSharedText = viewModel::reparseRawSharedText,
+                )
+            }
+
+            ZhiweiDestination.Result -> {
+                val output = uiState.inferenceOutput ?: lastRenderedResult?.first
+                val conclusion = uiState.conclusion ?: lastRenderedResult?.second
+                if (output != null && conclusion != null) {
+                    val suggestion = remember(
+                        uiState.detectedHeaderTitle,
+                        uiState.isLikelyGroupChat,
+                        uiState.contacts,
+                    ) {
+                        viewModel.computeContactSuggestion()
+                    }
+                    val suggestedButtonName = suggestion.matchedContact?.displayName
+                        ?: suggestion.detectedTitle?.takeIf { !suggestion.isLikelyGroupChat }
+
+                    ResultScreen(
+                        output = output,
+                        conclusion = conclusion,
+                        suggestedContactName = suggestedButtonName,
+                        isHistorySnapshot = false,
+                        isAlreadyArchived = uiState.isCurrentResultArchived,
+                        archivedToastText = uiState.archivedToastText,
+                        onBack = { viewModel.navigateBack() },
+                        onEditDialogue = { viewModel.navigateBack() },
+                        onOpenArchiveSheet = { viewModel.setArchiveSheetVisible(true) },
+                        onOpenArchivedTrend = uiState.archivedContactId?.let { cid ->
+                            { viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) }
                         },
-                        onConfirmArchiveExisting = viewModel::confirmArchiveToExisting,
-                        onConfirmArchiveNewContact = viewModel::confirmArchiveToNewContact,
+                        onStartNewReview = viewModel::returnHomeFresh,
+                        aiDraftConfig = uiState.aiDraftConfig,
+                        aiDraftStyle = uiState.aiDraftStyle,
+                        aiDraftText = uiState.aiDraftText,
+                        isGeneratingAiDraft = uiState.isGeneratingAiDraft,
+                        aiDraftError = uiState.aiDraftError,
+                        onSelectAiDraftStyle = viewModel::setAiDraftStyle,
+                        onGenerateAiDraft = viewModel::generateAiReplyDraft,
+                        onEditAiDraftText = viewModel::updateAiDraftText,
+                        onOpenAiSettings = { viewModel.navigateTo(ZhiweiDestination.Settings) },
+                        isExportingResultGif = isExportingShareGif,
+                        onShareResultGif = { onShareResultGif(output, conclusion) },
                     )
                 }
             }
-        }
 
-        ZhiweiDestination.Contacts -> {
-            ContactsScreen(
-                contacts = uiState.contacts,
-                allRecords = uiState.allRecords,
-                storageMode = uiState.settings.storageMode,
-                onBack = { viewModel.navigateBack() },
-                onOpenContactDetail = { cid -> viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) },
-                onOpenRecordDetail = { rec -> viewModel.navigateTo(ZhiweiDestination.HistoryRecordDetail(rec)) },
-                onCreateContact = viewModel::createContactOnly,
-                onDeleteContact = { cid, removeContact ->
-                    if (removeContact) {
-                        viewModel.deleteContact(cid, navigateBackIfActive = false)
-                    } else {
-                        viewModel.deleteContactRecordsOnly(cid)
-                    }
-                },
-                onDeleteRecord = { rid -> viewModel.deleteRecord(rid) },
-            )
-        }
-
-        is ZhiweiDestination.ContactDetail -> {
-            val contact = uiState.activeContact
-                ?: uiState.contacts.firstOrNull { it.contact.id == dest.contactId }?.contact
-            if (contact != null) {
-                ContactDetailScreen(
-                    contact = contact,
-                    recordsAscending = uiState.activeContactRecordsAsc,
-                    allContacts = uiState.contacts,
+            ZhiweiDestination.Contacts -> {
+                ContactsScreen(
+                    contacts = uiState.contacts,
+                    allRecords = uiState.allRecords,
                     storageMode = uiState.settings.storageMode,
                     onBack = { viewModel.navigateBack() },
-                    onOpenSharePreview = { viewModel.navigateTo(ZhiweiDestination.TrendSharePreview(contact.id)) },
+                    onOpenContactDetail = { cid -> viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) },
                     onOpenRecordDetail = { rec -> viewModel.navigateTo(ZhiweiDestination.HistoryRecordDetail(rec)) },
-                    onUpdateContact = { n, t, a, note ->
-                        viewModel.updateActiveContact(contact.id, n, t, a, note)
+                    onCreateContact = viewModel::createContactOnly,
+                    onDeleteContact = { cid, removeContact ->
+                        if (removeContact) {
+                            viewModel.deleteContact(cid, navigateBackIfActive = false)
+                        } else {
+                            viewModel.deleteContactRecordsOnly(cid)
+                        }
                     },
-                    onDeleteContact = { viewModel.deleteActiveContact(contact.id) },
-                    onClearContactRecords = { viewModel.deleteContactRecordsOnly(contact.id) },
-                    onDeleteRecord = { rid -> viewModel.deleteRecord(rid, contact.id) },
-                    onReassignRecord = { rid, targetCid, ts, memo ->
-                        viewModel.reassignRecord(rid, contact.id, targetCid, ts, memo)
-                    },
+                    onDeleteRecord = { rid -> viewModel.deleteRecord(rid) },
                 )
             }
-        }
 
-        is ZhiweiDestination.TrendSharePreview -> {
-            val contact = uiState.activeContact
-                ?: uiState.contacts.firstOrNull { it.contact.id == dest.contactId }?.contact
-            if (contact != null) {
-                TrendSharePreviewScreen(
-                    contact = contact,
-                    recordsAscending = uiState.activeContactRecordsAsc,
+            is ZhiweiDestination.ContactDetail -> {
+                val contact = uiState.activeContact
+                    ?: uiState.contacts.firstOrNull { it.contact.id == dest.contactId }?.contact
+                    ?: lastRenderedContact?.takeIf { it.id == dest.contactId }
+                if (contact != null) {
+                    ContactDetailScreen(
+                        contact = contact,
+                        recordsAscending = uiState.activeContactRecordsAsc,
+                        allContacts = uiState.contacts,
+                        storageMode = uiState.settings.storageMode,
+                        onBack = { viewModel.navigateBack() },
+                        onOpenSharePreview = { viewModel.navigateTo(ZhiweiDestination.TrendSharePreview(contact.id)) },
+                        onOpenRecordDetail = { rec -> viewModel.navigateTo(ZhiweiDestination.HistoryRecordDetail(rec)) },
+                        onUpdateContact = { n, t, a, note ->
+                            viewModel.updateActiveContact(contact.id, n, t, a, note)
+                        },
+                        onDeleteContact = { viewModel.deleteActiveContact(contact.id) },
+                        onClearContactRecords = { viewModel.deleteContactRecordsOnly(contact.id) },
+                        onDeleteRecord = { rid -> viewModel.deleteRecord(rid, contact.id) },
+                        onReassignRecord = { rid, targetCid, ts, memo ->
+                            viewModel.reassignRecord(rid, contact.id, targetCid, ts, memo)
+                        },
+                    )
+                }
+            }
+
+            is ZhiweiDestination.TrendSharePreview -> {
+                val contact = uiState.activeContact
+                    ?: uiState.contacts.firstOrNull { it.contact.id == dest.contactId }?.contact
+                    ?: lastRenderedContact?.takeIf { it.id == dest.contactId }
+                if (contact != null) {
+                    TrendSharePreviewScreen(
+                        contact = contact,
+                        recordsAscending = uiState.activeContactRecordsAsc,
+                        onBack = { viewModel.navigateBack() },
+                        onExportPngShare = onShareTrendPng,
+                        onExportGifShare = onShareTrendGif,
+                        isExportingGif = isExportingShareGif,
+                    )
+                }
+            }
+
+            is ZhiweiDestination.HistoryRecordDetail -> {
+                val output = remember(dest.record) { viewModel.recordToInferenceOutput(dest.record) }
+                val restoredTurns = remember(dest.record.dialogueTurnsJson) {
+                    DialogueParser.fromJson(dest.record.dialogueTurnsJson)
+                }
+                val conclusion = remember(output, restoredTurns) {
+                    ConclusionRuleEngine.evaluate(output, restoredTurns)
+                }
+                ResultScreen(
+                    output = output,
+                    conclusion = conclusion,
+                    suggestedContactName = null,
+                    isHistorySnapshot = true,
+                    isAlreadyArchived = true,
+                    archivedToastText = null,
                     onBack = { viewModel.navigateBack() },
-                    onExportPngShare = onShareTrendPng,
-                    onExportGifShare = onShareTrendGif,
-                    isExportingGif = isExportingShareGif,
+                    onEditDialogue = {},
+                    onOpenArchiveSheet = {},
+                    onOpenArchivedTrend = null,
+                    onStartNewReview = {},
+                    isExportingResultGif = isExportingShareGif,
+                    onShareResultGif = { onShareResultGif(output, conclusion) },
+                    onDeleteHistoryRecord = { viewModel.deleteRecord(dest.record.id, dest.record.contactId) },
+                )
+            }
+
+            ZhiweiDestination.Settings -> {
+                SettingsScreen(
+                    settings = uiState.settings,
+                    modelStatus = uiState.modelStatus,
+                    diagnosticOutput = uiState.diagnosticOutput,
+                    isRunningDiagnostic = uiState.isRunningDiagnostic,
+                    showUpdateDialog = uiState.showUpdateDialog,
+                    updateState = uiState.updateState,
+                    onBack = { viewModel.navigateBack() },
+                    onChangeArchivePromptMode = viewModel::setArchivePromptMode,
+                    onChangeStorageMode = viewModel::setStorageMode,
+                    onRequestExportJson = { inc -> onRequestExport(false, inc) },
+                    onRequestExportCsv = { inc -> onRequestExport(true, inc) },
+                    onWipeAllData = viewModel::wipeAllData,
+                    onRunOnDeviceDiagnostics = viewModel::runOnDeviceDiagnostics,
+                    onOpenRepoUrl = { onOpenExternalUrl(UpdateLinks.REPO_URL) },
+                    onCheckForUpdate = viewModel::openUpdateDialogAndCheck,
+                    onRetryCheckForUpdate = viewModel::checkForUpdates,
+                    onStartUpdateDownload = viewModel::startUpdateDownload,
+                    onCancelUpdateDownload = viewModel::cancelUpdateDownload,
+                    onInstallUpdateApk = viewModel::requestInstallReadyApk,
+                    onDismissUpdateDialog = viewModel::dismissUpdateDialog,
+                    aiDraftConfig = uiState.aiDraftConfig,
+                    onSetAiDraftEnabled = viewModel::setAiDraftEnabled,
+                    onSaveAiDraftConfig = viewModel::saveAiDraftProviderConfig,
+                    onClearAiDraftApiKey = viewModel::clearAiDraftApiKey,
+                    contacts = uiState.contacts,
+                    totalRecordCount = uiState.allRecords.size,
+                    onOpenContactsManagement = { viewModel.navigateTo(ZhiweiDestination.Contacts) },
+                    onDeleteContactHistory = { cid, removeContact ->
+                        if (removeContact) {
+                            viewModel.deleteContact(cid, navigateBackIfActive = false)
+                        } else {
+                            viewModel.deleteContactRecordsOnly(cid)
+                        }
+                    },
                 )
             }
         }
+    }
 
-        is ZhiweiDestination.HistoryRecordDetail -> {
-            val output = remember(dest.record) { viewModel.recordToInferenceOutput(dest.record) }
-            val restoredTurns = remember(dest.record.dialogueTurnsJson) {
-                DialogueParser.fromJson(dest.record.dialogueTurnsJson)
-            }
-            val conclusion = remember(output, restoredTurns) {
-                ConclusionRuleEngine.evaluate(output, restoredTurns)
-            }
-            ResultScreen(
-                output = output,
-                conclusion = conclusion,
-                suggestedContactName = null,
-                isHistorySnapshot = true,
-                isAlreadyArchived = true,
-                archivedToastText = null,
-                onBack = { viewModel.navigateBack() },
-                onEditDialogue = {},
-                onOpenArchiveSheet = {},
-                onOpenArchivedTrend = null,
-                onStartNewReview = {},
-                isExportingResultGif = isExportingShareGif,
-                onShareResultGif = { onShareResultGif(output, conclusion) },
-                onDeleteHistoryRecord = { viewModel.deleteRecord(dest.record.id, dest.record.contactId) },
-            )
+    if (uiState.currentDestination == ZhiweiDestination.Result && uiState.showArchiveSheet) {
+        val suggestion = remember(
+            uiState.detectedHeaderTitle,
+            uiState.isLikelyGroupChat,
+            uiState.contacts,
+        ) {
+            viewModel.computeContactSuggestion()
         }
-
-        ZhiweiDestination.Settings -> {
-            SettingsScreen(
-                settings = uiState.settings,
-                modelStatus = uiState.modelStatus,
-                diagnosticOutput = uiState.diagnosticOutput,
-                isRunningDiagnostic = uiState.isRunningDiagnostic,
-                showUpdateDialog = uiState.showUpdateDialog,
-                updateState = uiState.updateState,
-                onBack = { viewModel.navigateBack() },
-                onChangeArchivePromptMode = viewModel::setArchivePromptMode,
-                onChangeStorageMode = viewModel::setStorageMode,
-                onRequestExportJson = { inc -> onRequestExport(false, inc) },
-                onRequestExportCsv = { inc -> onRequestExport(true, inc) },
-                onWipeAllData = viewModel::wipeAllData,
-                onRunOnDeviceDiagnostics = viewModel::runOnDeviceDiagnostics,
-                onOpenRepoUrl = { onOpenExternalUrl(UpdateLinks.REPO_URL) },
-                onCheckForUpdate = viewModel::openUpdateDialogAndCheck,
-                onRetryCheckForUpdate = viewModel::checkForUpdates,
-                onStartUpdateDownload = viewModel::startUpdateDownload,
-                onCancelUpdateDownload = viewModel::cancelUpdateDownload,
-                onInstallUpdateApk = viewModel::requestInstallReadyApk,
-                onDismissUpdateDialog = viewModel::dismissUpdateDialog,
-                aiDraftConfig = uiState.aiDraftConfig,
-                onSetAiDraftEnabled = viewModel::setAiDraftEnabled,
-                onSaveAiDraftConfig = viewModel::saveAiDraftProviderConfig,
-                onClearAiDraftApiKey = viewModel::clearAiDraftApiKey,
-                contacts = uiState.contacts,
-                totalRecordCount = uiState.allRecords.size,
-                onOpenContactsManagement = { viewModel.navigateTo(ZhiweiDestination.Contacts) },
-                onDeleteContactHistory = { cid, removeContact ->
-                    if (removeContact) {
-                        viewModel.deleteContact(cid, navigateBackIfActive = false)
-                    } else {
-                        viewModel.deleteContactRecordsOnly(cid)
-                    }
-                },
-            )
-        }
+        ArchiveToContactSheet(
+            contacts = uiState.contacts,
+            suggestion = suggestion,
+            storageMode = uiState.settings.storageMode,
+            isFirstTimeArchiving = !uiState.settings.hasAcknowledgedArchivePrivacy,
+            onDismiss = { viewModel.setArchiveSheetVisible(false) },
+            onOpenSettings = {
+                viewModel.setArchiveSheetVisible(false)
+                viewModel.navigateTo(ZhiweiDestination.Settings)
+            },
+            onConfirmArchiveExisting = viewModel::confirmArchiveToExisting,
+            onConfirmArchiveNewContact = viewModel::confirmArchiveToNewContact,
+        )
     }
 
     // One-time alias offer dialog when user manually archives an OCR-detected new remark under an existing contact

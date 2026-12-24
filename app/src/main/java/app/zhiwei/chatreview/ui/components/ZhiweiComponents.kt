@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,9 +56,19 @@ import androidx.compose.ui.unit.sp
 import app.zhiwei.chatreview.core.model.ToneCategory
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
 
+/**
+ * Optional override for system reduced-motion detection (primarily for deterministic UI tests
+ * and previews). When `null` (default in production), reads `ValueAnimator.areAnimatorsEnabled()`.
+ */
+val LocalReduceMotion = compositionLocalOf<Boolean?> { null }
+
 @Composable
-fun rememberReduceMotion(): Boolean = remember {
-    runCatching { !ValueAnimator.areAnimatorsEnabled() }.getOrDefault(false)
+fun rememberReduceMotion(): Boolean {
+    val override = LocalReduceMotion.current
+    if (override != null) return override
+    return remember {
+        runCatching { !ValueAnimator.areAnimatorsEnabled() }.getOrDefault(false)
+    }
 }
 
 @Composable

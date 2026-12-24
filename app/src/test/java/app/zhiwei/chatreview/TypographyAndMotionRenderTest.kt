@@ -1,0 +1,514 @@
+package app.zhiwei.chatreview
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.activity.ComponentActivity
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
+import app.zhiwei.chatreview.core.model.AnalysisRecord
+import app.zhiwei.chatreview.core.model.ContactProfile
+import app.zhiwei.chatreview.core.model.ContactSummary
+import app.zhiwei.chatreview.core.model.DialogueTurn
+import app.zhiwei.chatreview.core.model.FilteredOcrItem
+import app.zhiwei.chatreview.core.model.GateReason
+import app.zhiwei.chatreview.core.model.InferenceOutput
+import app.zhiwei.chatreview.core.model.ModelAssetStatus
+import app.zhiwei.chatreview.core.model.PatternId
+import app.zhiwei.chatreview.core.model.RelationTag
+import app.zhiwei.chatreview.core.model.Speaker
+import app.zhiwei.chatreview.core.model.StorageMode
+import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
+import app.zhiwei.chatreview.core.share.ResultShareGifRenderer
+import app.zhiwei.chatreview.core.storage.UserSettings
+import app.zhiwei.chatreview.feature.contacts.ContactDetailScreen
+import app.zhiwei.chatreview.feature.contacts.ContactsScreen
+import app.zhiwei.chatreview.feature.home.ImportScreen
+import app.zhiwei.chatreview.feature.result.ResultScreen
+import app.zhiwei.chatreview.feature.review.ReviewScreen
+import app.zhiwei.chatreview.feature.settings.AppUpdateUiState
+import app.zhiwei.chatreview.feature.settings.SettingsScreen
+import app.zhiwei.chatreview.ui.components.LocalReduceMotion
+import app.zhiwei.chatreview.ui.components.ZhiweiMotion
+import app.zhiwei.chatreview.ui.components.ZhiweiPageTransitionContainer
+import app.zhiwei.chatreview.ui.components.zhiweiPageTransitionSpec
+import app.zhiwei.chatreview.ui.theme.ZhiweiTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w360dp-h640dp-xhdpi")
+class TypographyAndMotionRenderTest {
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    private val renderDir = File(System.getProperty("java.io.tmpdir"), "zhiwei-renders/motion").apply {
+        mkdirs()
+    }
+
+    private val now = 1797857400000L // 2026-12-21
+    private val sampleContact = ContactProfile(
+        id = "c1",
+        displayName = "林夏",
+        aliases = listOf("小夏"),
+        relationTag = RelationTag.CRUSH,
+        avatarColorIndex = 0,
+        createdAtMs = now - TimeUnit.DAYS.toMillis(30),
+        updatedAtMs = now,
+    )
+
+    private val sampleRecords = listOf(
+        AnalysisRecord("r1", "c1", now - TimeUnit.DAYS.toMillis(28), now, 48f, 55f, 0.14f, 0.05f, false, PatternId.POLITE_STEADY, 7, 3, false, "v5-w4a32-8k", "初次聊起共同兴趣"),
+        AnalysisRecord("r2", "c1", now - TimeUnit.DAYS.toMillis(25), now, 56f, 55f, 0.12f, 0.04f, false, PatternId.POLITE_STEADY, 8, 4, false, "v5-w4a32-8k", "聊得很自然"),
+        AnalysisRecord("r3", "c1", now - TimeUnit.DAYS.toMillis(22), now, 38f, 62f, 0.54f, 0.08f, true, PatternId.MILD_PULLBACK, 6, 3, false, "v5-w4a32-8k", "忙碌期节奏放缓"),
+        AnalysisRecord("r4", "c1", now - TimeUnit.DAYS.toMillis(7), now, 58f, 50f, 0.10f, 0.04f, false, PatternId.POLITE_STEADY, 3, 1, true, "v5-w4a32-8k", "简短问候"),
+        AnalysisRecord("r5", "c1", now - TimeUnit.DAYS.toMillis(4), now, 62f, 52f, 0.08f, 0.04f, false, PatternId.POSITIVE_MOMENTUM, 9, 4, false, "v5-w4a32-8k", "主动分享工作近况"),
+        AnalysisRecord("r6", "c1", now - TimeUnit.DAYS.toMillis(2), now, 68f, 53f, 0.09f, 0.05f, false, PatternId.RESTRAINED_CARE, 8, 4, false, "v5-w4a32-8k", "刚开完会仍顺着接话"),
+        AnalysisRecord("r7", "c1", now, now, 74f, 64f, 0.05f, 0.03f, false, PatternId.POSITIVE_MOMENTUM, 10, 5, false, "v5-w4a32-8k", "互动节奏自然延展"),
+    )
+
+    private val sampleSummaries = listOf(
+        ContactSummary(sampleContact, 7, sampleRecords.last(), sampleRecords[5], sampleRecords.map { it.engagementScore }),
+        ContactSummary(
+            ContactProfile("c2", "陈叙", emptyList(), RelationTag.FRIEND, 1, false, null, now, now - TimeUnit.DAYS.toMillis(3)),
+            5,
+            sampleRecords[5].copy(id = "r_c2", contactId = "c2"),
+            sampleRecords[5].copy(id = "r_c2_prev", contactId = "c2", engagementScore = 67f),
+            listOf(63f, 65f, 66f, 67f, 68f),
+        ),
+    )
+
+    private val readyModel = ModelAssetStatus(
+        version = "v5-distill-whole-dialogue-w4a32-8k",
+        modelFileName = "favor-v5-w4a32.onnx",
+        modelSizeBytes = 29_667_918L,
+        vocabSize = 7947,
+        sha256Prefix = "56a7b8068793",
+        isReady = true,
+        initMs = 560.0,
+        intraOpThreads = 4,
+    )
+
+    private val sampleResultOutput = InferenceOutput(
+        engagementScore = 68.2f,
+        warmthScore = 53.0f,
+        closingProb = 0.09f,
+        sarcasmProb = 0.05f,
+        rawPreGateScore = 68.2f,
+        gateReason = GateReason.NONE,
+        turnCount = 8,
+        otherTurnCount = 4,
+        tokenCount = 142,
+        inferenceMs = 51.4,
+        modelVersion = "v5-w4a32-8k",
+    )
+
+    private fun captureFrame(fileName: String) {
+        val rootView = composeRule.activity.window.decorView
+        if (rootView.width > 0 && rootView.height > 0) {
+            val bmp = Bitmap.createBitmap(rootView.width, rootView.height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            rootView.draw(canvas)
+            FileOutputStream(File(renderDir, fileName)).use { fos ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+            }
+            bmp.recycle()
+        }
+    }
+
+    @Test
+    fun resultMotionSpecMatchesResultGifRendererExactly() {
+        assertEquals(ResultShareGifRenderer.BLOOM_DURATION_MS, ZhiweiMotion.RESULT_BLOOM_DURATION_MS)
+        assertEquals(ResultShareGifRenderer.SETTLE_DURATION_MS, ZhiweiMotion.RESULT_SETTLE_DURATION_MS)
+        assertEquals(1080, ZhiweiMotion.RESULT_BLOOM_DURATION_MS)
+        assertEquals(160, ZhiweiMotion.RESULT_SETTLE_DURATION_MS)
+        listOf(0f, 0.1f, 0.25f, 0.5f, 0.75f, 1f).forEach { t ->
+            assertEquals(
+                "Cubic-out easing must match ResultShareGifRenderer at t=$t",
+                ResultShareGifRenderer.easeOutProgress(t),
+                ZhiweiMotion.ResultEaseOutCubic.transform(t),
+                1e-6f,
+            )
+        }
+    }
+
+    @Test
+    fun resultEntranceAnimatesScoreAndTriangleWithZeroLayoutJitterAndCapturesKeyframes() {
+        val conclusion = ConclusionRuleEngine.evaluate(sampleResultOutput)
+        composeRule.mainClock.autoAdvance = false
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalReduceMotion provides false) {
+                ZhiweiTheme {
+                    ResultScreen(
+                        output = sampleResultOutput,
+                        conclusion = conclusion,
+                        suggestedContactName = "林夏",
+                        isHistorySnapshot = false,
+                        isAlreadyArchived = false,
+                        archivedToastText = null,
+                        onBack = {},
+                        onEditDialogue = {},
+                        onOpenArchiveSheet = {},
+                        onOpenArchivedTrend = null,
+                        onStartNewReview = {},
+                    )
+                }
+            }
+        }
+
+        // t = 0ms (start frame): score begins at 0, headline already at final position
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        val headlineStart = composeRule.onNodeWithText(conclusion.headline).getUnclippedBoundsInRoot()
+        assertTrue(
+            "Start frame must render score 0 before bloom begins",
+            composeRule.onAllNodesWithText("0").fetchSemanticsNodes().isNotEmpty(),
+        )
+        captureFrame("result_entrance_f00_0000ms.png")
+        captureFrame("keyframe_01_start_0ms.png")
+
+        // Capture smooth 60ms sequence matching the exported GIF's 6cs frame cadence (0..1320ms)
+        var elapsedMs = 0L
+        var frameIdx = 1
+        while (elapsedMs < 1320L) {
+            composeRule.mainClock.advanceTimeBy(60L)
+            composeRule.waitForIdle()
+            elapsedMs += 60L
+            captureFrame(String.format("result_entrance_f%02d_%04dms.png", frameIdx, elapsedMs))
+            when (elapsedMs) {
+                240L -> {
+                    val headlineMidEarly = composeRule.onNodeWithText(conclusion.headline).getUnclippedBoundsInRoot()
+                    assertEquals("Headline right edge must not jitter at 240ms", headlineStart.right.value, headlineMidEarly.right.value, 0.5f)
+                    assertEquals("Headline bottom edge must not jitter at 240ms", headlineStart.bottom.value, headlineMidEarly.bottom.value, 0.5f)
+                    captureFrame("keyframe_02_early_240ms.png")
+                }
+                540L -> {
+                    val headlineMid = composeRule.onNodeWithText(conclusion.headline).getUnclippedBoundsInRoot()
+                    assertEquals("Headline right edge must not jitter at 540ms", headlineStart.right.value, headlineMid.right.value, 0.5f)
+                    captureFrame("keyframe_03_mid_540ms.png")
+                }
+                1080L -> captureFrame("keyframe_04_end_1080ms.png")
+                1140L -> captureFrame("keyframe_05_settle_1140ms.png")
+                1320L -> captureFrame("keyframe_06_final_1320ms.png")
+            }
+            frameIdx++
+        }
+
+        // Verify final settled state & zero layout shift against t=0ms
+        val headlineEnd = composeRule.onNodeWithText(conclusion.headline).getUnclippedBoundsInRoot()
+        assertEquals("Headline left must not shift", headlineStart.left.value, headlineEnd.left.value, 0.5f)
+        assertEquals("Headline top must not shift", headlineStart.top.value, headlineEnd.top.value, 0.5f)
+        assertEquals("Headline right must not shift", headlineStart.right.value, headlineEnd.right.value, 0.5f)
+        assertEquals("Headline bottom must not shift", headlineStart.bottom.value, headlineEnd.bottom.value, 0.5f)
+
+        assertTrue(
+            "Final frame must display target score 68",
+            composeRule.onAllNodesWithText("68").fetchSemanticsNodes().isNotEmpty(),
+        )
+        composeRule.onNodeWithContentDescription("好感度指数 68 分").assertIsDisplayed()
+
+        // Verify 360x640 above-the-fold typography/whitespace: risk capsules sit cleanly above bottom action bar
+        val riskCapsuleBounds = composeRule.onNodeWithText("关门 / 边界").getUnclippedBoundsInRoot()
+        val bottomCtaBounds = composeRule.onNodeWithText("修改对话").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Risk capsule (bottom=${riskCapsuleBounds.bottom}) must sit cleanly above bottom bar CTA (top=${bottomCtaBounds.top}) at 360x640",
+            riskCapsuleBounds.bottom < bottomCtaBounds.top - 4.dp,
+        )
+    }
+
+    @Test
+    fun resultEntranceRespectsReduceMotionImmediatelyAtFrameZero() {
+        val conclusion = ConclusionRuleEngine.evaluate(sampleResultOutput)
+        composeRule.mainClock.autoAdvance = false
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalReduceMotion provides true) {
+                ZhiweiTheme {
+                    ResultScreen(
+                        output = sampleResultOutput,
+                        conclusion = conclusion,
+                        suggestedContactName = "林夏",
+                        isHistorySnapshot = false,
+                        isAlreadyArchived = false,
+                        archivedToastText = null,
+                        onBack = {},
+                        onEditDialogue = {},
+                        onOpenArchiveSheet = {},
+                        onOpenArchivedTrend = null,
+                        onStartNewReview = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        assertTrue(
+            "With Reduce Motion ON, score 68 must appear immediately at frame 0",
+            composeRule.onAllNodesWithText("68").fetchSemanticsNodes().size >= 2, // Hero + triangle top vertex
+        )
+        assertTrue(
+            "With Reduce Motion ON, score must not start at 0",
+            composeRule.onAllNodesWithText("0").fetchSemanticsNodes().isEmpty(),
+        )
+        captureFrame("result_reduce_motion_0ms.png")
+    }
+
+    @Test
+    fun sixPageTransitionsSlideAndFadeCleanlyAndSnapUnderReduceMotion() {
+        // 1. Spec check under Reduce Motion
+        val reducedSpec = zhiweiPageTransitionSpec(reduceMotion = true, slideOffsetPx = 24)
+        assertEquals(EnterTransition.None, reducedSpec.targetContentEnter)
+        assertEquals(ExitTransition.None, reducedSpec.initialContentExit)
+
+        // 2. Render full 6-page transition host under normal motion
+        val conclusion = ConclusionRuleEngine.evaluate(sampleResultOutput)
+        val reviewTurns = listOf(
+            DialogueTurn("1", Speaker.OTHER, "刚开完会，手机一直静音"),
+            DialogueTurn("2", Speaker.ME, "没事，你先喘口气，晚饭吃了吗？"),
+        )
+        var currentDest by mutableStateOf<ZhiweiDestination>(ZhiweiDestination.Home)
+        var reduceMotion by mutableStateOf(false)
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+                ZhiweiTheme {
+                    ZhiweiPageTransitionContainer(targetState = currentDest) { dest ->
+                        when (dest) {
+                            ZhiweiDestination.Home -> ImportScreen(
+                                recentContacts = sampleSummaries,
+                                totalContactCount = sampleSummaries.size,
+                                modelStatus = readyModel,
+                                isOcrProcessing = false,
+                                errorBanner = null,
+                                onDismissError = {},
+                                onPickScreenshots = {},
+                                onSubmitPastedText = {},
+                                onOpenContacts = {},
+                                onOpenContactDetail = {},
+                                onOpenSettings = {},
+                            )
+                            ZhiweiDestination.Review -> ReviewScreen(
+                                turns = reviewTurns,
+                                filteredItems = listOf(FilteredOcrItem("f1", "20:15", "时间戳")),
+                                detectedHeaderTitle = "林夏",
+                                isLikelyGroupChat = false,
+                                isAnalyzing = false,
+                                onBack = {},
+                                onReset = {},
+                                onFlipAllSpeakers = {},
+                                onSetTurnSpeaker = { _, _ -> },
+                                onEditTurnText = { _, _ -> },
+                                onMergeWithPrevious = {},
+                                onSplitTurn = { _, _, _ -> },
+                                onDeleteTurn = {},
+                                onAddTurn = { _, _ -> },
+                                onRestoreFilteredItem = {},
+                                onStartAnalysis = {},
+                            )
+                            ZhiweiDestination.Result -> ResultScreen(
+                                output = sampleResultOutput,
+                                conclusion = conclusion,
+                                suggestedContactName = "林夏",
+                                isHistorySnapshot = false,
+                                isAlreadyArchived = false,
+                                archivedToastText = null,
+                                onBack = {},
+                                onEditDialogue = {},
+                                onOpenArchiveSheet = {},
+                                onOpenArchivedTrend = null,
+                                onStartNewReview = {},
+                            )
+                            ZhiweiDestination.Contacts -> ContactsScreen(
+                                contacts = sampleSummaries,
+                                allRecords = sampleRecords,
+                                storageMode = StorageMode.METRICS_ONLY,
+                                onBack = {},
+                                onOpenContactDetail = {},
+                                onOpenRecordDetail = {},
+                                onCreateContact = { _, _ -> },
+                            )
+                            is ZhiweiDestination.ContactDetail -> ContactDetailScreen(
+                                contact = sampleContact,
+                                recordsAscending = sampleRecords,
+                                allContacts = sampleSummaries,
+                                storageMode = StorageMode.METRICS_ONLY,
+                                onBack = {},
+                                onOpenSharePreview = {},
+                                onOpenRecordDetail = {},
+                                onUpdateContact = { _, _, _, _ -> },
+                                onDeleteContact = {},
+                                onDeleteRecord = {},
+                                onReassignRecord = { _, _, _, _ -> },
+                            )
+                            ZhiweiDestination.Settings -> SettingsScreen(
+                                settings = UserSettings(),
+                                modelStatus = readyModel,
+                                diagnosticOutput = null,
+                                isRunningDiagnostic = false,
+                                showUpdateDialog = false,
+                                updateState = AppUpdateUiState.Idle,
+                                onBack = {},
+                                onChangeArchivePromptMode = {},
+                                onChangeStorageMode = { _, _ -> },
+                                onRequestExportJson = {},
+                                onRequestExportCsv = {},
+                                onWipeAllData = {},
+                                onRunOnDeviceDiagnostics = {},
+                                onOpenRepoUrl = {},
+                                onCheckForUpdate = {},
+                                onRetryCheckForUpdate = {},
+                                onStartUpdateDownload = {},
+                                onCancelUpdateDownload = {},
+                                onInstallUpdateApk = {},
+                                onDismissUpdateDialog = {},
+                            )
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+        }
+
+        // Settle Home
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeBy(300L)
+        composeRule.waitForIdle()
+        captureFrame("page_01_home.png")
+
+        var seqFrame = 0
+        fun recordHold(count: Int) {
+            repeat(count) {
+                captureFrame(String.format("sixpage_seq_%03d.png", seqFrame++))
+            }
+        }
+        fun transitionAndRecord(
+            next: ZhiweiDestination,
+            midFrameName: String,
+            settleExtraMs: Long = 100L,
+            captureAtMidMs: Long = 96L,
+            earlyCheck: (() -> Unit)? = null,
+        ) {
+            composeRule.runOnUiThread { currentDest = next }
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+            earlyCheck?.invoke()
+            var t = 0L
+            var midCaptured = false
+            while (t < 240L) {
+                composeRule.mainClock.advanceTimeBy(40L)
+                composeRule.waitForIdle()
+                t += 40L
+                captureFrame(String.format("sixpage_seq_%03d.png", seqFrame++))
+                if (!midCaptured && t >= captureAtMidMs) {
+                    captureFrame(midFrameName)
+                    midCaptured = true
+                }
+            }
+            if (settleExtraMs > 0L) {
+                composeRule.mainClock.advanceTimeBy(settleExtraMs)
+                composeRule.waitForIdle()
+            }
+        }
+
+        recordHold(6)
+
+        // Transition 1: Home -> Review (verify subtle upward slide offset at t=0..32ms vs settled)
+        var reviewTopEarly = 0.dp
+        transitionAndRecord(
+            next = ZhiweiDestination.Review,
+            midFrameName = "trans_01_home_to_review_mid.png",
+            earlyCheck = {
+                composeRule.mainClock.advanceTimeBy(16L)
+                composeRule.waitForIdle()
+                reviewTopEarly = composeRule.onNodeWithText("核对对话气泡").getUnclippedBoundsInRoot().top
+            },
+        )
+        val reviewTopSettled = composeRule.onNodeWithText("核对对话气泡").getUnclippedBoundsInRoot().top
+        assertTrue(
+            "Entering page must start slightly lower and glide upward (early=$reviewTopEarly, settled=$reviewTopSettled)",
+            reviewTopEarly > reviewTopSettled,
+        )
+        captureFrame("page_02_review.png")
+        recordHold(6)
+
+        // Transition 2: Review -> Result (also let result entrance settle cleanly)
+        transitionAndRecord(
+            next = ZhiweiDestination.Result,
+            midFrameName = "trans_02_review_to_result_mid.png",
+            settleExtraMs = 1200L,
+        )
+        captureFrame("page_03_result.png")
+        recordHold(8)
+
+        // Transition 3: Result -> Contacts
+        transitionAndRecord(
+            next = ZhiweiDestination.Contacts,
+            midFrameName = "trans_03_result_to_contacts_mid.png",
+        )
+        captureFrame("page_04_contacts.png")
+        recordHold(6)
+
+        // Transition 4: Contacts -> ContactDetail (Trend)
+        transitionAndRecord(
+            next = ZhiweiDestination.ContactDetail(sampleContact.id),
+            midFrameName = "trans_04_contacts_to_detail_mid.png",
+            settleExtraMs = 560L,
+        )
+        captureFrame("page_05_detail_trend.png")
+        recordHold(8)
+
+        // Transition 5: ContactDetail -> Settings
+        transitionAndRecord(
+            next = ZhiweiDestination.Settings,
+            midFrameName = "trans_05_detail_to_settings_mid.png",
+        )
+        captureFrame("page_06_settings.png")
+        recordHold(6)
+
+        // 3. Reduce Motion verification: Settings -> Review must snap immediately with zero vertical slide
+        composeRule.runOnUiThread {
+            reduceMotion = true
+            currentDest = ZhiweiDestination.Review
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        val reducedReviewTop = composeRule.onNodeWithText("核对对话气泡").getUnclippedBoundsInRoot().top
+        assertTrue(
+            "Under Reduce Motion, Settings must exit immediately with zero crossfade overlap",
+            composeRule.onAllNodesWithText("设置与隐私").fetchSemanticsNodes().isEmpty(),
+        )
+        assertEquals(
+            "Under Reduce Motion, entering page must snap straight to settled top with 0dp offset",
+            reviewTopSettled.value,
+            reducedReviewTop.value,
+            0.5f,
+        )
+        captureFrame("trans_reduce_motion_snap.png")
+    }
+}

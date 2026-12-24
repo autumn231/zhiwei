@@ -1,9 +1,5 @@
 package app.zhiwei.chatreview.ui.components
 
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,13 +19,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -37,11 +33,14 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.zhiwei.chatreview.core.model.RiskLevel
 import app.zhiwei.chatreview.core.model.ToneCategory
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
@@ -66,23 +65,18 @@ fun InteractionTriangleSection(
     closingLevel: RiskLevel,
     sarcasmLevel: RiskLevel,
     modifier: Modifier = Modifier,
+    revealProgress: Float? = null,
+    settlePulseProgress: Float? = null,
 ) {
-    val reduceMotion = rememberReduceMotion()
-    var revealed by remember(engagementScore, warmthScore, nonDefensiveScore) {
-        mutableStateOf(reduceMotion)
+    val ownEntrance = if (revealProgress == null || settlePulseProgress == null) {
+        rememberResultEntranceState(
+            key = Triple(engagementScore, warmthScore, nonDefensiveScore),
+        )
+    } else {
+        null
     }
-    LaunchedEffect(engagementScore, warmthScore, nonDefensiveScore) {
-        revealed = true
-    }
-
-    val animProgress by animateFloatAsState(
-        targetValue = if (revealed) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else spring(
-            dampingRatio = 0.85f,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
-        label = "triangleReveal",
-    )
+    val animProgress = (revealProgress ?: ownEntrance?.bloomProgress ?: 1f).coerceIn(0f, 1f)
+    val pulseProgress = (settlePulseProgress ?: ownEntrance?.settlePulseProgress ?: 0f).coerceIn(0f, 1f)
 
     var selectedAxisHint by remember { mutableStateOf<String?>(null) }
 
@@ -92,6 +86,10 @@ fun InteractionTriangleSection(
         ToneCategory.RISK -> ZhiweiPalette.TerracottaRisk
     }
 
+    val shownEngagement = (engagementScore * animProgress).roundToInt()
+    val shownWarmth = (warmthScore * animProgress).roundToInt()
+    val shownNonDefensive = (nonDefensiveScore * animProgress).roundToInt()
+
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -99,19 +97,20 @@ fun InteractionTriangleSection(
         // Top vertex label (clickable for plain-language explanation)
         AxisLabelButton(
             title = "推进意愿",
-            value = engagementScore.roundToInt(),
+            value = shownEngagement,
+            targetValue = engagementScore.roundToInt(),
             valueColor = accentColor,
             onClick = {
                 selectedAxisHint = "推进意愿：对方延展话题、投入互动及回应节奏的好感度核心主分（已含风险门控）。"
             },
         )
 
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(2.dp))
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(148.dp)
+                .height(122.dp)
                 .semantics {
                     contentDescription =
                         "好感度信号三角图：推进意愿${engagementScore.roundToInt()}，表面温度${warmthScore.roundToInt()}，无防御度${nonDefensiveScore.roundToInt()}"
@@ -119,11 +118,11 @@ fun InteractionTriangleSection(
             contentAlignment = Alignment.Center,
         ) {
             Canvas(
-                modifier = Modifier.size(144.dp),
+                modifier = Modifier.size(width = 148.dp, height = 118.dp),
             ) {
                 val cx = size.width / 2f
-                val cy = size.height * 0.56f
-                val radius = size.minDimension * 0.44f
+                val cy = size.height * 0.61f
+                val radius = minOf(size.width * 0.41f, size.height * 0.50f)
 
                 val angles = listOf(
                     -PI / 2.0,         // Top: Engagement
@@ -192,8 +191,17 @@ fun InteractionTriangleSection(
                     ),
                 )
 
-                // Vertices hollow dots
+                // Vertices hollow dots + subtle settle pulse ring (synced with ResultShareGifRenderer)
                 pts.forEach { pt ->
+                    if (pulseProgress > 0f) {
+                        val pulseAlpha = ((1f - pulseProgress * 0.7f) * 0.47f).coerceIn(0.08f, 0.47f)
+                        drawCircle(
+                            color = accentColor.copy(alpha = pulseAlpha),
+                            radius = (5.5f + pulseProgress * 6.5f).dp.toPx(),
+                            center = pt,
+                            style = Stroke(width = 1.6.dp.toPx()),
+                        )
+                    }
                     drawCircle(color = ZhiweiPalette.IvoryCard, radius = 5.5.dp.toPx(), center = pt)
                     drawCircle(
                         color = accentColor,
@@ -214,7 +222,8 @@ fun InteractionTriangleSection(
         ) {
             AxisLabelButton(
                 title = "无防御度",
-                value = nonDefensiveScore.roundToInt(),
+                value = shownNonDefensive,
+                targetValue = nonDefensiveScore.roundToInt(),
                 valueColor = if (nonDefensiveScore < 55f) ZhiweiPalette.TerracottaRisk else ZhiweiPalette.SagePrimary,
                 onClick = {
                     selectedAxisHint = "无防御度：未检出显性关门/边界或反讽信号的程度，数值越低表示防御或反差越明显。"
@@ -222,7 +231,8 @@ fun InteractionTriangleSection(
             )
             AxisLabelButton(
                 title = "表面温度",
-                value = warmthScore.roundToInt(),
+                value = shownWarmth,
+                targetValue = warmthScore.roundToInt(),
                 valueColor = ZhiweiPalette.TerracottaRisk,
                 onClick = {
                     selectedAxisHint = "表面温度：字面措辞的热情与礼貌程度，不直接等同于真实推进意愿。"
@@ -234,7 +244,7 @@ fun InteractionTriangleSection(
             Spacer(Modifier.height(8.dp))
             Text(
                 text = selectedAxisHint.orEmpty(),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                 color = ZhiweiPalette.WarmGraphite,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
@@ -246,7 +256,7 @@ fun InteractionTriangleSection(
             )
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
 
         // Two independent risk capsules underneath the triangle
         Row(
@@ -271,26 +281,44 @@ fun InteractionTriangleSection(
 private fun AxisLabelButton(
     title: String,
     value: Int,
+    targetValue: Int,
     valueColor: Color,
     onClick: () -> Unit,
 ) {
+    val valueStyle = MaterialTheme.typography.titleMedium.copy(
+        fontSize = 16.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.Bold,
+        fontFeatureSettings = "tnum",
+    )
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelMedium,
-            color = ZhiweiPalette.CharcoalInk,
+            color = ZhiweiPalette.WarmGraphite,
         )
-        Text(
-            text = "$value",
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = valueColor,
-        )
+        Spacer(Modifier.height(2.dp))
+        Box(contentAlignment = Alignment.Center) {
+            // Invisible target value reserves fixed horizontal width so counting up never shifts siblings
+            Text(
+                text = "$targetValue",
+                style = valueStyle,
+                modifier = Modifier
+                    .alpha(0f)
+                    .clearAndSetSemantics {},
+            )
+            Text(
+                text = "$value",
+                style = valueStyle,
+                color = valueColor,
+            )
+        }
     }
 }
 
@@ -314,7 +342,7 @@ private fun RiskCapsule(
             .clip(RoundedCornerShape(12.dp))
             .background(bg)
             .border(1.dp, border, RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -322,7 +350,10 @@ private fun RiskCapsule(
             text = label,
             style = MaterialTheme.typography.bodySmall,
             color = ZhiweiPalette.WarmGraphite,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
+        Spacer(Modifier.width(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (elevated) {
                 Box(
@@ -337,6 +368,7 @@ private fun RiskCapsule(
                 text = level.label,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = levelColor,
+                maxLines = 1,
             )
         }
     }

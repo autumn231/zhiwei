@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.zhiwei.chatreview.core.model.AnalysisRecord
 import app.zhiwei.chatreview.core.model.ContactProfile
 import app.zhiwei.chatreview.core.model.ContactSummary
@@ -205,7 +206,7 @@ fun ContactDetailScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .consumeWindowInsets(innerPadding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Contact Header
@@ -245,10 +246,13 @@ fun ContactDetailScreen(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(5.dp))
                         Text(
                             text = "${recordsAscending.size} 次测算 · 跨越 $spanDays 天 · $trendSummary",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                lineHeight = 18.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
                             color = ZhiweiPalette.WarmGraphite,
                         )
                     }
@@ -262,7 +266,7 @@ fun ContactDetailScreen(
                     borderColor = ZhiweiPalette.InkOutline,
                     cornerRadius = 18.dp,
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp)) {
                         when (recordsAscending.size) {
                             0 -> {
                                 Column(
@@ -404,24 +408,41 @@ fun ContactDetailScreen(
                                         .fillMaxWidth()
                                         .clickable { onOpenRecordDetail(activeRec) },
                                 ) {
+                                    val activeScoreColor = when (activeRec.patternId.tone) {
+                                        ToneCategory.POSITIVE -> ZhiweiPalette.SagePrimary
+                                        ToneCategory.NEUTRAL -> ZhiweiPalette.SlateSecondary
+                                        ToneCategory.RISK -> ZhiweiPalette.TerracottaRisk
+                                    }
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
                                             Text(
                                                 text = dateFmt.format(Date(activeRec.happenedAtMs)),
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = ZhiweiPalette.CharcoalInk,
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontFeatureSettings = "tnum",
+                                                ),
+                                                color = ZhiweiPalette.WarmGraphite,
+                                                maxLines = 1,
                                             )
-                                            Spacer(Modifier.width(8.dp))
+                                            Spacer(Modifier.width(7.dp))
                                             Text(
                                                 text = "${activeRec.engagementScore.roundToInt()} 分",
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = ZhiweiPalette.SagePrimary,
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontSize = 17.sp,
+                                                    lineHeight = 20.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontFeatureSettings = "tnum",
+                                                ),
+                                                color = activeScoreColor,
+                                                maxLines = 1,
                                             )
-                                            Spacer(Modifier.width(8.dp))
+                                            Spacer(Modifier.width(7.dp))
                                             TonePill(
                                                 text = activeRec.patternId.displayName,
                                                 tone = activeRec.patternId.tone,
@@ -430,8 +451,12 @@ fun ContactDetailScreen(
                                         }
                                         Text(
                                             text = "$diffText · 温度 ${activeRec.warmthScore.roundToInt()}",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFeatureSettings = "tnum",
+                                            ),
                                             color = ZhiweiPalette.WarmGraphite,
+                                            maxLines = 1,
+                                            softWrap = false,
                                         )
                                     }
                                 }
@@ -474,14 +499,20 @@ fun ContactDetailScreen(
                 }
             }
 
-            // History list header
+            // History list header (extra top separation to bind visually to list below)
             item(key = "records_header") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("历次好感度记录", style = MaterialTheme.typography.titleMedium, color = ZhiweiPalette.CharcoalInk)
+                    Text(
+                        text = "历次好感度记录",
+                        style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 0.1.sp),
+                        color = ZhiweiPalette.CharcoalInk,
+                    )
                     Text(
                         text = if (storageMode == StorageMode.METRICS_ONLY) "仅存指标 · 不含原文" else "已加密存原文",
                         style = MaterialTheme.typography.labelSmall,
@@ -523,7 +554,9 @@ fun ContactDetailScreen(
                         ) {
                             Text(
                                 text = "${rec.engagementScore.roundToInt()}",
-                                style = MaterialTheme.typography.titleLarge,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontFeatureSettings = "tnum",
+                                ),
                                 color = scoreFg,
                             )
                         }
@@ -538,15 +571,17 @@ fun ContactDetailScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "${dateFmt.format(Date(rec.happenedAtMs))} · ${rec.turnCount} 轮",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFeatureSettings = "tnum",
+                                    ),
                                     color = ZhiweiPalette.StoneMuted,
                                 )
                             }
                             if (!rec.memo.isNullOrBlank()) {
-                                Spacer(Modifier.height(3.dp))
+                                Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = rec.memo,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                                     color = ZhiweiPalette.WarmGraphite,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -554,7 +589,7 @@ fun ContactDetailScreen(
                             }
                         }
                         TextButton(onClick = { recordToManage = rec }) {
-                            Text("管理", style = MaterialTheme.typography.labelSmall, color = ZhiweiPalette.StoneMuted)
+                            Text("管理", style = MaterialTheme.typography.labelMedium, color = ZhiweiPalette.WarmGraphite)
                         }
                         IconButton(
                             onClick = { recordPendingDelete = rec },
