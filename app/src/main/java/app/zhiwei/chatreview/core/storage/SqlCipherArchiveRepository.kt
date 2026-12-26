@@ -58,6 +58,20 @@ class SqlCipherArchiveRepository(
                 }
             }
         }
+
+        internal fun applyConfigurePragmas(
+            enableForeignKeys: () -> Unit,
+            execNonQuery: (String) -> Unit,
+            execQueryPragma: (String) -> Unit,
+        ) {
+            // Persist foreign_keys = ON in SQLiteDatabaseConfiguration so every connection
+            // honors ON DELETE CASCADE reliably.
+            enableForeignKeys()
+            // PRAGMA secure_delete = ON returns a result row ("1") in SQLite/SQLCipher;
+            // SQLiteDatabase.execSQL() rejects row-returning statements with SQLiteException.
+            execQueryPragma("PRAGMA secure_delete = ON;")
+            runCatching { execNonQuery("PRAGMA temp_store = MEMORY;") }
+        }
     }
 
     private val appContext = context.applicationContext
@@ -81,8 +95,14 @@ class SqlCipherArchiveRepository(
         val passphrase = keyManager.getOrCreateDatabasePassphrase()
         return try {
             val created = VaultOpenHelper(appContext, passphrase)
+            val db = try {
+                created.writableDatabase
+            } catch (t: Throwable) {
+                runCatching { created.close() }
+                throw t
+            }
             helper = created
-            created.writableDatabase
+            db
         } finally {
             Arrays.fill(passphrase, 0.toByte())
         }
@@ -526,11 +546,15 @@ class SqlCipherArchiveRepository(
     ) {
         override fun onConfigure(db: SQLiteDatabase) {
             super.onConfigure(db)
-            db.execSQL("PRAGMA foreign_keys = ON;")
-            db.execSQL("PRAGMA secure_delete = ON;")
-            runCatching { db.enableWriteAheadLogging() }
-            runCatching { db.execSQL("PRAGMA synchronous = NORMAL;") }
-            runCatching { db.execSQL("PRAGMA temp_store = MEMORY;") }
+            applyConfigurePragmas(
+                enableForeignKeys = { db.setForeignKeyConstraintsEnabled(true) },
+                execNonQuery = { sql -> db.execSQL(sql) },
+                execQueryPragma = { sql ->
+                    db.rawQuery(sql, null).use { cursor ->
+                        cursor.moveToFirst()
+                    }
+                },
+            )
         }
 
         override fun onCreate(db: SQLiteDatabase) {

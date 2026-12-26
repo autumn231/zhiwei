@@ -12,8 +12,8 @@ android {
         applicationId = "app.zhiwei.chatreview"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.4.1"
+        versionCode = 14
+        versionName = "1.4.2"
 
         resourceConfigurations += listOf("zh", "zh-rCN", "en")
 

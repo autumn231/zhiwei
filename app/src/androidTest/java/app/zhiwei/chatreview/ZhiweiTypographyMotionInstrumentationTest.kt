@@ -2,30 +2,38 @@ package app.zhiwei.chatreview
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import app.zhiwei.chatreview.core.model.DialogueTurn
 import app.zhiwei.chatreview.core.model.GateReason
 import app.zhiwei.chatreview.core.model.InferenceOutput
 import app.zhiwei.chatreview.core.model.Speaker
 import app.zhiwei.chatreview.core.model.StorageMode
 import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
+import app.zhiwei.chatreview.core.storage.SqlCipherArchiveRepository
 import app.zhiwei.chatreview.core.storage.UserSettings
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import app.zhiwei.chatreview.feature.contacts.ContactsScreen
 import app.zhiwei.chatreview.feature.home.ImportScreen
 import app.zhiwei.chatreview.feature.result.ResultScreen
@@ -321,5 +329,56 @@ class ZhiweiTypographyMotionInstrumentationTest {
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("记录与隐私").assertIsDisplayed()
+    }
+
+    @Test
+    fun verifyCreateContactUiFlowWithSqlCipherOnDevice() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val repo = SqlCipherArchiveRepository(ctx)
+        runBlocking { repo.wipeAllData() }
+
+        try {
+            composeRule.setContent {
+                val contacts by repo.contacts.collectAsState()
+                val allRecords by repo.allRecords.collectAsState()
+                val scope = rememberCoroutineScope()
+                ZhiweiTheme {
+                    ContactsScreen(
+                        contacts = contacts,
+                        allRecords = allRecords,
+                        storageMode = StorageMode.METRICS_ONLY,
+                        onBack = {},
+                        onOpenContactDetail = {},
+                        onOpenRecordDetail = {},
+                        onCreateContact = { name, tag ->
+                            scope.launch {
+                                repo.createContact(name, tag, avatarColorIndex = contacts.size.mod(8))
+                            }
+                        },
+                    )
+                }
+            }
+
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("新建").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("新建关系对象").assertIsDisplayed()
+
+            composeRule.onNode(
+                hasSetTextAction() and hasText("昵称或代号（不用填真名）"),
+            ).performTextInput("林晚")
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithText("创建").performClick()
+            composeRule.waitUntil(timeoutMillis = 10_000L) {
+                repo.contacts.value.any { it.contact.displayName == "林晚" }
+            }
+            composeRule.waitForIdle()
+
+            assertTrue("SQLCipher DB must be created on disk", repo.hasDatabaseOnDisk())
+            composeRule.onNodeWithText("林晚").assertIsDisplayed()
+        } finally {
+            runBlocking { repo.wipeAllData() }
+        }
     }
 }
