@@ -374,6 +374,7 @@ private fun ZhiweiAppHost(
         targetState = uiState.currentDestination,
         contentKey = { dest -> if (dest.toBottomTabOrNull() != null) "top_level_tabs" else dest },
         tabIndexOf = { dest -> dest.toBottomTabOrNull()?.ordinal },
+        navigationDepthOf = { dest -> dest.navigationDepth() },
         label = "zhiweiDestinationTransition",
     ) { dest ->
         if (dest.toBottomTabOrNull() != null) {
@@ -680,4 +681,18 @@ private fun ZhiweiDestination.toBottomTabOrNull(): ZhiweiBottomTab? = when (this
     ZhiweiDestination.Contacts -> ZhiweiBottomTab.CONTACTS
     ZhiweiDestination.Settings -> ZhiweiBottomTab.MINE
     else -> null
+}
+
+private fun ZhiweiDestination.navigationDepth(): Int = when (this) {
+    ZhiweiDestination.Home,
+    ZhiweiDestination.Contacts,
+    ZhiweiDestination.Settings,
+    -> 0
+    ZhiweiDestination.Review,
+    is ZhiweiDestination.ContactDetail,
+    is ZhiweiDestination.HistoryRecordDetail,
+    -> 1
+    ZhiweiDestination.Result,
+    is ZhiweiDestination.TrendSharePreview,
+    -> 2
 }

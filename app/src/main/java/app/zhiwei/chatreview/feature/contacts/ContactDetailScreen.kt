@@ -76,6 +76,7 @@ import app.zhiwei.chatreview.ui.components.PaperCard
 import app.zhiwei.chatreview.ui.components.SoftTagChip
 import app.zhiwei.chatreview.ui.components.ZhiweiBottomNavBar
 import app.zhiwei.chatreview.ui.components.ZhiweiBottomTab
+import app.zhiwei.chatreview.ui.components.ZhiweiMotion
 import app.zhiwei.chatreview.ui.components.ZhiweiTopBar
 import app.zhiwei.chatreview.ui.components.rememberReduceMotion
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
@@ -129,7 +130,13 @@ fun ContactDetailScreen(
             revealProgress.snapTo(1f)
         } else {
             revealProgress.snapTo(0f)
-            revealProgress.animateTo(1f, animationSpec = tween(durationMillis = 520, easing = LinearEasing))
+            revealProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 620,
+                    easing = ZhiweiMotion.EmphasizedDecelerate,
+                ),
+            )
         }
     }
 

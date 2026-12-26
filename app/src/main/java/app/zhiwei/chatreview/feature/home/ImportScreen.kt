@@ -1,8 +1,11 @@
 package app.zhiwei.chatreview.feature.home
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,8 +41,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,7 +53,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -66,7 +73,12 @@ import app.zhiwei.chatreview.ui.components.PaperCard
 import app.zhiwei.chatreview.ui.components.ZhiweiBottomNavBar
 import app.zhiwei.chatreview.ui.components.ZhiweiBottomTab
 import app.zhiwei.chatreview.ui.components.ZhiweiBrandBadge
+import app.zhiwei.chatreview.ui.components.ZhiweiMotion
+import app.zhiwei.chatreview.ui.components.rememberReduceMotion
+import app.zhiwei.chatreview.ui.components.zhiweiPressScale
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
+import app.zhiwei.chatreview.ui.theme.ZhiweiRadii
+import app.zhiwei.chatreview.ui.theme.ZhiweiSpacing
 import java.util.concurrent.TimeUnit
 
 @Composable
@@ -182,44 +194,60 @@ fun ImportScreen(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
 
             // Primary Hero Import Card (one-screen direct CTA)
             PaperCard(
                 containerColor = ZhiweiPalette.IvoryCard,
                 borderColor = ZhiweiPalette.InkOutline,
-                cornerRadius = 22.dp,
+                cornerRadius = ZhiweiRadii.Hero,
             ) {
+                val ctaInteractionSource = remember { MutableInteractionSource() }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    ZhiweiPalette.GlowPositive.copy(alpha = 0.42f),
+                                    ZhiweiPalette.IvoryCard,
+                                    ZhiweiPalette.IvoryCard,
+                                ),
+                            ),
+                        )
+                        .padding(horizontal = 22.dp, vertical = 22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     DualBubbleIllustration()
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(14.dp))
                     Text(
                         text = "发张聊天截图\n看看这段聊得怎么样",
-                        style = MaterialTheme.typography.headlineSmall.copy(lineHeight = 29.sp),
+                        style = MaterialTheme.typography.headlineSmall,
                         color = ZhiweiPalette.CharcoalInk,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = "支持微信单张或多张截图，看完自动清理临时图",
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                        style = MaterialTheme.typography.bodySmall,
                         color = ZhiweiPalette.WarmGraphite,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(18.dp))
 
                     Button(
                         onClick = onPickScreenshots,
                         enabled = !isOcrProcessing,
+                        interactionSource = ctaInteractionSource,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp),
-                        shape = RoundedCornerShape(999.dp),
+                            .height(52.dp)
+                            .zhiweiPressScale(
+                                interactionSource = ctaInteractionSource,
+                                enabled = !isOcrProcessing,
+                                targetScale = 0.96f,
+                            ),
+                        shape = RoundedCornerShape(ZhiweiRadii.Pill),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = ZhiweiPalette.SagePrimary,
                             contentColor = ZhiweiPalette.OnSagePrimary,
@@ -248,13 +276,13 @@ fun ImportScreen(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(ZhiweiSpacing.CardGap))
 
             // Secondary lightweight entry: Paste or input text
             PaperCard(
                 containerColor = ZhiweiPalette.LinenLow,
                 borderColor = ZhiweiPalette.InkOutline,
-                cornerRadius = 16.dp,
+                cornerRadius = ZhiweiRadii.Card,
                 onClick = { showPasteDialog = true },
             ) {
                 Row(
@@ -291,7 +319,7 @@ fun ImportScreen(
 
             // Recent contacts quick strip (consumer temperature words only, zero scores)
             if (recentContacts.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(ZhiweiSpacing.SectionGap))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -388,7 +416,24 @@ fun ImportScreen(
 
 @Composable
 private fun DualBubbleIllustration() {
-    Canvas(modifier = Modifier.size(width = 88.dp, height = 54.dp)) {
+    val reduceMotion = rememberReduceMotion()
+    val waveReveal = remember(reduceMotion) { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(reduceMotion) {
+        if (reduceMotion) {
+            waveReveal.snapTo(1f)
+        } else {
+            waveReveal.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 680,
+                    easing = ZhiweiMotion.EmphasizedDecelerate,
+                ),
+            )
+        }
+    }
+    val pathMeasure = remember { PathMeasure() }
+
+    Canvas(modifier = Modifier.size(width = 92.dp, height = 56.dp)) {
         val w = size.width
         val h = size.height
         // Left warm linen bubble
@@ -420,7 +465,7 @@ private fun DualBubbleIllustration() {
             cap = StrokeCap.Round,
         )
 
-        // Right celadon bubble with soft temperature wave
+        // Right celadon bubble with soft temperature wave (single-pass calligraphic draw-in)
         val rx = w * 0.36f
         val ry = h * 0.36f
         val rw = w * 0.60f
@@ -452,11 +497,23 @@ private fun DualBubbleIllustration() {
                 rx + rw * 0.80f, wy - 2.dp.toPx(),
             )
         }
-        drawPath(
-            path = wave,
-            color = ZhiweiPalette.SagePrimary,
-            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
+        val progress = waveReveal.value.coerceIn(0f, 1f)
+        if (progress >= 0.99f) {
+            drawPath(
+                path = wave,
+                color = ZhiweiPalette.SagePrimary,
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+        } else if (progress > 0f) {
+            pathMeasure.setPath(wave, false)
+            val partial = Path()
+            pathMeasure.getSegment(0f, pathMeasure.length * progress, partial, true)
+            drawPath(
+                path = partial,
+                color = ZhiweiPalette.SagePrimary,
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+        }
     }
 }
 

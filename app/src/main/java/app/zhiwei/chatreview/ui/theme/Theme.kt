@@ -47,6 +47,28 @@ val ZhiweiShapes = Shapes(
     extraLarge = RoundedCornerShape(24.dp),
 )
 
+/**
+ * Editorial spacing & concentric corner-radius tokens.
+ * Enforces group-gap >= 1.5x-2x inner-gap and concentric nested radii across all screens.
+ */
+object ZhiweiSpacing {
+    val ScreenHorizontal = 16.dp
+    val SectionGap = 18.dp
+    val CardGap = 12.dp
+    val InlineGap = 8.dp
+    val CardPaddingH = 18.dp
+    val CardPaddingV = 16.dp
+    val CompactPadding = 12.dp
+}
+
+object ZhiweiRadii {
+    val Hero = 22.dp
+    val Card = 18.dp
+    val Control = 14.dp
+    val Nested = 12.dp
+    val Pill = 999.dp
+}
+
 @Composable
 fun ZhiweiTheme(
     content: @Composable () -> Unit,

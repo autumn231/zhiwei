@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,6 +68,7 @@ import app.zhiwei.chatreview.core.share.ShareParseConfidence
 import app.zhiwei.chatreview.ui.components.PaperCard
 import app.zhiwei.chatreview.ui.components.StepProgressIndicator
 import app.zhiwei.chatreview.ui.components.ZhiweiTopBar
+import app.zhiwei.chatreview.ui.components.zhiweiPressScale
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
 import kotlinx.coroutines.launch
 
@@ -175,11 +177,14 @@ fun ReviewScreen(
                                 )
                             }
 
+                            val flipInteraction = remember { MutableInteractionSource() }
                             Surface(
                                 onClick = onFlipAllSpeakers,
+                                interactionSource = flipInteraction,
                                 shape = RoundedCornerShape(999.dp),
                                 color = ZhiweiPalette.IvoryCard,
                                 border = BorderStroke(1.dp, ZhiweiPalette.SagePrimary.copy(alpha = 0.45f)),
+                                modifier = Modifier.zhiweiPressScale(flipInteraction, targetScale = 0.96f),
                             ) {
                                 Text(
                                     text = "⇄ 一键翻转",
@@ -293,6 +298,7 @@ fun ReviewScreen(
 
                     Spacer(Modifier.width(12.dp))
 
+                    val analyzeInteraction = remember { MutableInteractionSource() }
                     Button(
                         onClick = {
                             if (unconfirmedIndices.isNotEmpty()) {
@@ -302,6 +308,7 @@ fun ReviewScreen(
                             }
                         },
                         enabled = turns.isNotEmpty() && !isAnalyzing,
+                        interactionSource = analyzeInteraction,
                         shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (unconfirmedIndices.isNotEmpty()) {
@@ -311,7 +318,13 @@ fun ReviewScreen(
                             },
                             contentColor = ZhiweiPalette.OnSagePrimary,
                         ),
-                        modifier = Modifier.height(48.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .zhiweiPressScale(
+                                interactionSource = analyzeInteraction,
+                                enabled = turns.isNotEmpty() && !isAnalyzing,
+                                targetScale = 0.96f,
+                            ),
                     ) {
                         if (isAnalyzing) {
                             CircularProgressIndicator(
@@ -413,43 +426,45 @@ fun ReviewScreen(
             }
 
             itemsIndexed(turns, key = { _, item -> item.id }) { index, turn ->
-                if (index > 0 && turn.imagePageIndex != turns[index - 1].imagePageIndex) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = ZhiweiPalette.InkOutline)
-                        Text(
-                            text = "第 ${turn.imagePageIndex + 1} 张截图",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ZhiweiPalette.StoneMuted,
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                        )
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = ZhiweiPalette.InkOutline)
+                Column(modifier = Modifier.animateItem()) {
+                    if (index > 0 && turn.imagePageIndex != turns[index - 1].imagePageIndex) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            HorizontalDivider(modifier = Modifier.weight(1f), color = ZhiweiPalette.InkOutline)
+                            Text(
+                                text = "第 ${turn.imagePageIndex + 1} 张截图",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ZhiweiPalette.StoneMuted,
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                            )
+                            HorizontalDivider(modifier = Modifier.weight(1f), color = ZhiweiPalette.InkOutline)
+                        }
                     }
-                }
 
-                if (turn.needsConfirmation || turn.speaker == Speaker.UNKNOWN) {
-                    PendingConfirmationBubbleCard(
-                        turn = turn,
-                        onConfirmOther = { onSetTurnSpeaker(turn.id, Speaker.OTHER) },
-                        onConfirmMe = { onSetTurnSpeaker(turn.id, Speaker.ME) },
-                        onEdit = { editingTurn = turn },
-                    )
-                } else if (turn.isImagePlaceholder) {
-                    ImagePlaceholderBubble(
-                        turn = turn,
-                        onToggleSpeaker = { onSetTurnSpeaker(turn.id, turn.speaker.toggled()) },
-                        onEdit = { editingTurn = turn },
-                    )
-                } else {
-                    ChatTurnBubble(
-                        turn = turn,
-                        onToggleSpeaker = { onSetTurnSpeaker(turn.id, turn.speaker.toggled()) },
-                        onClickBubble = { editingTurn = turn },
-                    )
+                    if (turn.needsConfirmation || turn.speaker == Speaker.UNKNOWN) {
+                        PendingConfirmationBubbleCard(
+                            turn = turn,
+                            onConfirmOther = { onSetTurnSpeaker(turn.id, Speaker.OTHER) },
+                            onConfirmMe = { onSetTurnSpeaker(turn.id, Speaker.ME) },
+                            onEdit = { editingTurn = turn },
+                        )
+                    } else if (turn.isImagePlaceholder) {
+                        ImagePlaceholderBubble(
+                            turn = turn,
+                            onToggleSpeaker = { onSetTurnSpeaker(turn.id, turn.speaker.toggled()) },
+                            onEdit = { editingTurn = turn },
+                        )
+                    } else {
+                        ChatTurnBubble(
+                            turn = turn,
+                            onToggleSpeaker = { onSetTurnSpeaker(turn.id, turn.speaker.toggled()) },
+                            onClickBubble = { editingTurn = turn },
+                        )
+                    }
                 }
             }
 

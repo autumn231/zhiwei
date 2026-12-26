@@ -14,6 +14,8 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -22,6 +24,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -42,12 +46,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.zhiwei.chatreview.core.share.ResultShareGifRenderer
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlin.math.abs
@@ -102,11 +108,91 @@ object ZhiweiMotion {
         stiffness = TAB_ICON_SPRING_STIFFNESS,
     )
 
-    // Drill-down page transitions
+    // Crisp, zero-bounce tactile press spring (0.96 buttons, 0.985 cards)
+    fun tactilePressSpring(): SpringSpec<Float> = spring(
+        dampingRatio = 0.88f,
+        stiffness = 780f,
+    )
+
+    // Direction-aware drill-down transitions (forward right->left, back left->right)
+    const val DEPTH_ENTER_SLIDE_MS: Int = 320
+    const val DEPTH_ENTER_FADE_MS: Int = 240
+    const val DEPTH_EXIT_SLIDE_MS: Int = 240
+    const val DEPTH_EXIT_FADE_MS: Int = 160
+    const val DEPTH_ENTER_FRACTION: Float = 0.18f
+    const val DEPTH_EXIT_FRACTION: Float = 0.10f
+
+    // Expand / collapse containers (exit always shorter than enter)
+    const val EXPAND_ENTER_MS: Int = 300
+    const val EXPAND_EXIT_MS: Int = 180
+
+    // Choreography stagger reveal (composite-only, short non-uniform overlap)
+    const val STAGGER_REVEAL_MS: Int = 320
+
+    // Default upward drill-down page transitions
     const val PAGE_ENTER_FADE_MS: Int = 220
-    const val PAGE_ENTER_SLIDE_MS: Int = 240
-    const val PAGE_EXIT_FADE_MS: Int = 140
+    const val PAGE_ENTER_SLIDE_MS: Int = 260
+    const val PAGE_EXIT_FADE_MS: Int = 150
     val PageEnterSlideOffset: Dp = 12.dp
+}
+
+/**
+ * Tactile press scale running purely in the `graphicsLayer` composite layer (zero layout pass).
+ * Disabled controls never scale. Under Reduce Motion, snaps without spring travel.
+ */
+fun Modifier.zhiweiPressScale(
+    interactionSource: InteractionSource,
+    enabled: Boolean = true,
+    targetScale: Float = 0.96f,
+): Modifier = composed {
+    val reduceMotion = rememberReduceMotion()
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (enabled && isPressed && !reduceMotion) targetScale else 1f,
+        animationSpec = if (reduceMotion) snap() else ZhiweiMotion.tactilePressSpring(),
+        label = "zhiweiPressScale",
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/**
+ * Composite-only staggered entrance for secondary cards (Support / Decoration roles).
+ * Uses only `graphicsLayer` alpha + subtle `translationY` so layout bounds never jitter.
+ * Under Reduce Motion, snaps immediately to final settled state at Frame 0.
+ */
+fun Modifier.zhiweiStaggerReveal(
+    key: Any = Unit,
+    delayMs: Int = 0,
+    offsetDp: Dp = 8.dp,
+): Modifier = composed {
+    val reduceMotion = rememberReduceMotion()
+    val progress = remember(key, reduceMotion) { Animatable(if (reduceMotion) 1f else 0f) }
+
+    LaunchedEffect(key, reduceMotion) {
+        if (reduceMotion) {
+            progress.snapTo(1f)
+        } else {
+            progress.snapTo(0f)
+            if (delayMs > 0) delay(delayMs.toLong())
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = ZhiweiMotion.STAGGER_REVEAL_MS,
+                    easing = ZhiweiMotion.EmphasizedDecelerate,
+                ),
+            )
+        }
+    }
+
+    val offsetPx = with(LocalDensity.current) { offsetDp.toPx() }
+    this.graphicsLayer {
+        val p = progress.value.coerceIn(0f, 1f)
+        alpha = p
+        translationY = (1f - p) * offsetPx
+    }
 }
 
 @Stable
@@ -213,6 +299,55 @@ fun zhiweiTabTransitionSpec(
 }
 
 /**
+ * Builds direction-aware forward/back drill-down transitions:
+ * - Forward ([isForward] == true): new page enters subtly from right (+18%), old exits left (-10%).
+ * - Back ([isForward] == false): previous page returns from left (-12%), leaving page exits right (+18%).
+ */
+fun zhiweiDepthTransitionSpec(
+    isForward: Boolean,
+    reduceMotion: Boolean,
+): ContentTransform {
+    if (reduceMotion) {
+        return ContentTransform(
+            targetContentEnter = EnterTransition.None,
+            initialContentExit = ExitTransition.None,
+            sizeTransform = SizeTransform(clip = false),
+        )
+    }
+    val enterFrac = if (isForward) ZhiweiMotion.DEPTH_ENTER_FRACTION else -0.12f
+    val exitFrac = if (isForward) -ZhiweiMotion.DEPTH_EXIT_FRACTION else ZhiweiMotion.DEPTH_ENTER_FRACTION
+    val enter = slideInHorizontally(
+        animationSpec = tween(
+            durationMillis = ZhiweiMotion.DEPTH_ENTER_SLIDE_MS,
+            easing = ZhiweiMotion.EmphasizedDecelerate,
+        ),
+        initialOffsetX = { fullWidth -> (fullWidth * enterFrac).roundToInt() },
+    ) + fadeIn(
+        animationSpec = tween(
+            durationMillis = ZhiweiMotion.DEPTH_ENTER_FADE_MS,
+            easing = ZhiweiMotion.EmphasizedDecelerate,
+        ),
+    )
+    val exit = slideOutHorizontally(
+        animationSpec = tween(
+            durationMillis = ZhiweiMotion.DEPTH_EXIT_SLIDE_MS,
+            easing = ZhiweiMotion.EmphasizedAccelerate,
+        ),
+        targetOffsetX = { fullWidth -> (fullWidth * exitFrac).roundToInt() },
+    ) + fadeOut(
+        animationSpec = tween(
+            durationMillis = ZhiweiMotion.DEPTH_EXIT_FADE_MS,
+            easing = ZhiweiMotion.EmphasizedAccelerate,
+        ),
+    )
+    return ContentTransform(
+        targetContentEnter = enter,
+        initialContentExit = exit,
+        sizeTransform = SizeTransform(clip = false),
+    )
+}
+
+/**
  * Builds the restrained page transition spec used for drill-down destinations:
  * fade-in + subtle pixel-aligned upward glide, with shorter fade-out.
  * Under Reduce Motion, transitions snap immediately with zero vertical displacement.
@@ -231,19 +366,19 @@ fun zhiweiPageTransitionSpec(
     val enter = fadeIn(
         animationSpec = tween(
             durationMillis = ZhiweiMotion.PAGE_ENTER_FADE_MS,
-            easing = FastOutSlowInEasing,
+            easing = ZhiweiMotion.EmphasizedDecelerate,
         ),
     ) + slideInVertically(
         animationSpec = tween(
             durationMillis = ZhiweiMotion.PAGE_ENTER_SLIDE_MS,
-            easing = FastOutSlowInEasing,
+            easing = ZhiweiMotion.EmphasizedDecelerate,
         ),
         initialOffsetY = { slideOffsetPx },
     )
     val exit = fadeOut(
         animationSpec = tween(
             durationMillis = ZhiweiMotion.PAGE_EXIT_FADE_MS,
-            easing = FastOutLinearInEasing,
+            easing = ZhiweiMotion.EmphasizedAccelerate,
         ),
     )
     return ContentTransform(
@@ -259,6 +394,7 @@ fun <T> ZhiweiPageTransitionContainer(
     modifier: Modifier = Modifier,
     contentKey: (targetState: T) -> Any? = { it },
     tabIndexOf: ((T) -> Int?)? = null,
+    navigationDepthOf: ((T) -> Int)? = null,
     label: String = "zhiweiPageTransition",
     content: @Composable (targetState: T) -> Unit,
 ) {
@@ -286,9 +422,16 @@ fun <T> ZhiweiPageTransitionContainer(
         transitionSpec = {
             val fromIdx = tabIndexOf?.invoke(initialState)
             val toIdx = tabIndexOf?.invoke(targetState)
+            val fromDepth = navigationDepthOf?.invoke(initialState)
+            val toDepth = navigationDepthOf?.invoke(targetState)
             if (fromIdx != null && toIdx != null && fromIdx != toIdx) {
                 zhiweiTabTransitionSpec(
                     direction = if (toIdx > fromIdx) 1 else -1,
+                    reduceMotion = reduceMotion,
+                )
+            } else if (fromDepth != null && toDepth != null && fromDepth != toDepth) {
+                zhiweiDepthTransitionSpec(
+                    isForward = toDepth > fromDepth,
                     reduceMotion = reduceMotion,
                 )
             } else {

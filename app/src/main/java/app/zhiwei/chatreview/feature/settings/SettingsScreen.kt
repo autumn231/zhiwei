@@ -156,20 +156,20 @@ fun SettingsScreen(
                 .padding(innerPadding)
                 .consumeWindowInsets(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Lightweight calm privacy assurance bar (tap to expand full whitepaper)
             PaperCard(
                 containerColor = ZhiweiPalette.GlowPositive,
                 borderColor = ZhiweiPalette.SagePrimary.copy(alpha = 0.25f),
-                cornerRadius = 16.dp,
+                cornerRadius = 18.dp,
                 onClick = { showPrivacyWhitepaperDialog = true },
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -201,28 +201,28 @@ fun SettingsScreen(
 
             // Group 1: 记录与隐私
             SectionLabel("记录与隐私")
-            PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 16.dp) {
+            PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 18.dp) {
                 SettingRow(
                     title = "保存方式",
                     subtitle = "记录全部加密存在本机，默认不留聊天原文",
                     trailingText = settings.storageMode.shortLabel,
                     onClick = { showStorageModeDialog = true },
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = ZhiweiPalette.InkOutline)
                 SettingRow(
                     title = "记录提醒",
                     subtitle = "默认不打扰，解读完按需保存",
                     trailingText = settings.archivePromptMode.shortLabel,
                     onClick = { showArchiveModeDialog = true },
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = ZhiweiPalette.InkOutline)
                 SettingRow(
                     title = "导出备份",
                     subtitle = "导出备份文件到手机本地目录",
                     trailingText = "导出 ›",
                     onClick = { showExportDialog = true },
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = ZhiweiPalette.InkOutline)
                 SettingRow(
                     title = "管理或清空记录",
                     subtitle = if (contacts.isEmpty() && totalRecordCount == 0) {
@@ -233,7 +233,7 @@ fun SettingsScreen(
                     trailingText = "管理 ›",
                     onClick = { showManageHistoryDialog = true },
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = ZhiweiPalette.InkOutline)
                 SettingRow(
                     title = "彻底清空所有记录",
                     subtitle = "清空后无法恢复，所有本机记录与对象一并清除",
@@ -245,11 +245,11 @@ fun SettingsScreen(
 
             // Group 2: 回复灵感助手 (formerly BYOK AI reply draft)
             SectionLabel("回复灵感助手")
-            PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 16.dp) {
+            PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 18.dp) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -273,7 +273,7 @@ fun SettingsScreen(
                         colors = SwitchDefaults.colors(checkedTrackColor = ZhiweiPalette.SagePrimary),
                     )
                 }
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = ZhiweiPalette.InkOutline)
                 SettingRow(
                     title = "自定义接口与模型",
                     subtitle = "${aiDraftConfig.providerPreset.displayName} · 仅在手动点击生成时联网",
@@ -284,11 +284,11 @@ fun SettingsScreen(
 
             // Group 3: 显示偏好
             SectionLabel("显示偏好")
-            PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 16.dp) {
+            PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 18.dp) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -316,14 +316,14 @@ fun SettingsScreen(
 
             // Group 4: 关于知微 (technical diagnostics folded into secondary dialog)
             SectionLabel("关于知微")
-            PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 16.dp) {
+            PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 18.dp) {
                 SettingRow(
                     title = "使用边界说明",
                     subtitle = "仅作对话表现参考，不替代现实沟通与判断",
                     trailingText = "查看 ›",
                     onClick = { showDisclaimerDialog = true },
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = ZhiweiPalette.InkOutline)
                 val updateTrailing = when (updateState) {
                     is AppUpdateUiState.Checking -> "检查中…"
                     is AppUpdateUiState.Downloading -> {
@@ -341,7 +341,7 @@ fun SettingsScreen(
                     trailingText = updateTrailing,
                     onClick = onCheckForUpdate,
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = ZhiweiPalette.InkOutline)
                 SettingRow(
                     title = "关于与本机诊断",
                     subtitle = "查看本机离线组件状态、开源仓库与自检工具",
@@ -1006,7 +1006,7 @@ private fun SectionLabel(text: String) {
         text = text,
         style = MaterialTheme.typography.labelLarge,
         color = ZhiweiPalette.WarmGraphite,
-        modifier = Modifier.padding(start = 4.dp),
+        modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 2.dp),
     )
 }
 
@@ -1022,7 +1022,7 @@ private fun SettingRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {

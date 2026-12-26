@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
@@ -695,5 +696,239 @@ class TypographyAndMotionRenderTest {
             0.5f,
         )
         captureFrame("nav_reduce_motion_snap.png")
+    }
+
+    @Test
+    fun depthTransitionsAndSegmentedControlAndDesignPreviews() {
+        val previewOutDir = System.getenv("ZHIWEI_PREVIEW_OUT_DIR")
+            ?.takeIf { it.isNotBlank() }
+            ?.let { File(it).apply { mkdirs() } }
+            ?: renderDir
+
+        fun savePreview(name: String) {
+            val root = composeRule.activity.window.decorView.rootView
+            val bmp = Bitmap.createBitmap(
+                root.width.coerceAtLeast(1),
+                root.height.coerceAtLeast(1),
+                Bitmap.Config.ARGB_8888,
+            )
+            root.draw(Canvas(bmp))
+            FileOutputStream(File(previewOutDir, name)).use { out ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            bmp.recycle()
+        }
+
+        // 1. Verify direction-aware depth transition (forward right->left, back left->right, reduceMotion snap)
+        composeRule.mainClock.autoAdvance = false
+        var depthState by mutableStateOf(0)
+        var reduceMotion by mutableStateOf(false)
+        var showDetailsInitially by mutableStateOf(false)
+
+        val sampleTurns = listOf(
+            DialogueTurn("t1", Speaker.OTHER, "刚开完会，手机一直静音，刚看到你的消息"),
+            DialogueTurn("t2", Speaker.ME, "没事，你先喘口气，晚饭吃了没？"),
+            DialogueTurn("t3", Speaker.OTHER, "正准备点外卖，你呢？周末那个展你后来去看了吗"),
+            DialogueTurn("t4", Speaker.ME, "还没呢，想着要不要周六下午一起去"),
+            DialogueTurn("t5", Speaker.UNKNOWN, "好呀，周六下午三点左右我都方便", needsConfirmation = true),
+        )
+        val positiveOutput = InferenceOutput(
+            engagementScore = 74.2f,
+            warmthScore = 64.0f,
+            closingProb = 0.05f,
+            sarcasmProb = 0.03f,
+            rawPreGateScore = 74.2f,
+            gateReason = GateReason.NONE,
+            turnCount = 10,
+            otherTurnCount = 5,
+            tokenCount = 168,
+            inferenceMs = 46.2,
+            modelVersion = "v5-w4a32-8k",
+        )
+        val positiveConclusion = ConclusionRuleEngine.evaluate(positiveOutput)
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+                ZhiweiTheme {
+                    ZhiweiPageTransitionContainer(
+                        targetState = depthState,
+                        navigationDepthOf = { it },
+                    ) { stage ->
+                        when (stage) {
+                            0 -> ImportScreen(
+                                recentContacts = sampleSummaries,
+                                totalContactCount = sampleSummaries.size,
+                                modelStatus = readyModel,
+                                isOcrProcessing = false,
+                                errorBanner = null,
+                                onDismissError = {},
+                                onPickScreenshots = {},
+                                onSubmitPastedText = {},
+                                onOpenContacts = {},
+                                onOpenContactDetail = {},
+                                onOpenSettings = {},
+                            )
+                            1 -> ReviewScreen(
+                                turns = sampleTurns,
+                                filteredItems = listOf(FilteredOcrItem("f1", "昨天 21:34", "时间戳")),
+                                detectedHeaderTitle = "林夏",
+                                isLikelyGroupChat = false,
+                                isAnalyzing = false,
+                                onBack = {},
+                                onReset = {},
+                                onFlipAllSpeakers = {},
+                                onSetTurnSpeaker = { _, _ -> },
+                                onEditTurnText = { _, _ -> },
+                                onMergeWithPrevious = {},
+                                onSplitTurn = { _, _, _ -> },
+                                onDeleteTurn = {},
+                                onAddTurn = { _, _ -> },
+                                onRestoreFilteredItem = {},
+                                onStartAnalysis = {},
+                            )
+                            2 -> ResultScreen(
+                                output = positiveOutput,
+                                conclusion = positiveConclusion,
+                                suggestedContactName = "林夏",
+                                isHistorySnapshot = false,
+                                isAlreadyArchived = false,
+                                archivedToastText = null,
+                                onBack = {},
+                                onEditDialogue = {},
+                                onOpenArchiveSheet = {},
+                                onOpenArchivedTrend = null,
+                                onStartNewReview = {},
+                                initialDetailsExpanded = showDetailsInitially,
+                                onShareResultGif = {},
+                            )
+                            3 -> ContactsScreen(
+                                contacts = sampleSummaries,
+                                allRecords = sampleRecords,
+                                storageMode = StorageMode.METRICS_ONLY,
+                                onBack = {},
+                                onOpenContactDetail = {},
+                                onOpenRecordDetail = {},
+                                onCreateContact = { _, _ -> },
+                            )
+                            4 -> ContactDetailScreen(
+                                contact = sampleContact,
+                                recordsAscending = sampleRecords,
+                                allContacts = sampleSummaries,
+                                storageMode = StorageMode.METRICS_ONLY,
+                                onBack = {},
+                                onOpenSharePreview = {},
+                                onOpenRecordDetail = {},
+                                onUpdateContact = { _, _, _, _ -> },
+                                onDeleteContact = {},
+                                onDeleteRecord = {},
+                                onReassignRecord = { _, _, _, _ -> },
+                            )
+                            else -> SettingsScreen(
+                                settings = UserSettings(),
+                                modelStatus = readyModel,
+                                diagnosticOutput = null,
+                                isRunningDiagnostic = false,
+                                showUpdateDialog = false,
+                                updateState = AppUpdateUiState.Idle,
+                                onBack = {},
+                                onChangeArchivePromptMode = {},
+                                onChangeStorageMode = { _, _ -> },
+                                onRequestExportJson = {},
+                                onRequestExportCsv = {},
+                                onWipeAllData = {},
+                                onRunOnDeviceDiagnostics = {},
+                                onOpenRepoUrl = {},
+                                onCheckForUpdate = {},
+                                onRetryCheckForUpdate = {},
+                                onStartUpdateDownload = {},
+                                onCancelUpdateDownload = {},
+                                onInstallUpdateApk = {},
+                                onDismissUpdateDialog = {},
+                                contacts = sampleSummaries,
+                                totalRecordCount = sampleRecords.size,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Screen 01: Home Import settled
+        composeRule.mainClock.advanceTimeBy(800L)
+        composeRule.waitForIdle()
+        savePreview("01_home_import.png")
+
+        // Forward 0 -> 1 (Review): enters from right
+        composeRule.runOnUiThread { depthState = 1 }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(16L)
+        composeRule.waitForIdle()
+        val reviewEarlyLeft = composeRule.onNodeWithText("核对对话气泡").getUnclippedBoundsInRoot().left
+        composeRule.mainClock.advanceTimeBy(420L)
+        composeRule.waitForIdle()
+        val reviewSettledLeft = composeRule.onNodeWithText("核对对话气泡").getUnclippedBoundsInRoot().left
+        assertTrue(
+            "Forward drill-down must enter from right (early=$reviewEarlyLeft, settled=$reviewSettledLeft)",
+            reviewEarlyLeft > reviewSettledLeft,
+        )
+        savePreview("02_review_bubbles.png")
+
+        // Forward 1 -> 2 (Result collapsed): settled temperature hero
+        composeRule.runOnUiThread { depthState = 2 }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(1400L)
+        composeRule.waitForIdle()
+        savePreview("03_result_temperature.png")
+
+        // Tap expand data details -> verify animated score & progress settle cleanly
+        composeRule.mainClock.autoAdvance = true
+        composeRule.onNodeWithText("想看具体分值？查看数据明细").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("综合参考分 74 分").assertExists()
+        composeRule.onNodeWithText("话里有话倾向").performScrollTo()
+        composeRule.waitForIdle()
+        savePreview("04_result_details_expanded.png")
+        composeRule.mainClock.autoAdvance = false
+
+        // Back 2 -> 0: returns from left
+        composeRule.runOnUiThread { depthState = 0 }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(16L)
+        composeRule.waitForIdle()
+        val homeBackEarlyLeft = composeRule.onNodeWithText("纯本地 · 不上传").getUnclippedBoundsInRoot().left
+        composeRule.mainClock.advanceTimeBy(420L)
+        composeRule.waitForIdle()
+        val homeBackSettledLeft = composeRule.onNodeWithText("纯本地 · 不上传").getUnclippedBoundsInRoot().left
+        assertTrue(
+            "Back navigation must enter from left (early=$homeBackEarlyLeft, settled=$homeBackSettledLeft)",
+            homeBackEarlyLeft < homeBackSettledLeft,
+        )
+
+        // Screen 05: Contacts with sliding segmented control
+        composeRule.runOnUiThread { depthState = 3 }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+        savePreview("05_contacts_segmented.png")
+
+        // Screen 06: Contact Detail Trend
+        composeRule.runOnUiThread { depthState = 4 }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(900L)
+        composeRule.waitForIdle()
+        savePreview("06_contact_detail_trend.png")
+
+        // Screen 07: Settings / Mine
+        composeRule.runOnUiThread { depthState = 5 }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+        savePreview("07_settings_mine.png")
     }
 }

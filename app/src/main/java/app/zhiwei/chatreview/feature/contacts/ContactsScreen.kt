@@ -70,6 +70,7 @@ import app.zhiwei.chatreview.ui.components.PaperCard
 import app.zhiwei.chatreview.ui.components.SoftTagChip
 import app.zhiwei.chatreview.ui.components.ZhiweiBottomNavBar
 import app.zhiwei.chatreview.ui.components.ZhiweiBottomTab
+import app.zhiwei.chatreview.ui.components.ZhiweiSegmentedControl
 import app.zhiwei.chatreview.ui.components.ZhiweiTopBar
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
 import java.text.SimpleDateFormat
@@ -173,28 +174,13 @@ fun ContactsScreen(
                     },
                 )
 
-                // Segmented control: 按人看 | 全部记录
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ZhiweiPalette.OatContainer)
-                        .padding(3.dp),
-                ) {
-                    SegmentTabButton(
-                        title = "按人看",
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        modifier = Modifier.weight(1f),
-                    )
-                    SegmentTabButton(
-                        title = "全部记录",
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                // Segmented control: 按人看 | 全部记录 (spring-driven sliding pill)
+                ZhiweiSegmentedControl(
+                    options = listOf("按人看", "全部记录"),
+                    selectedIndex = selectedTab,
+                    onSelectIndex = { selectedTab = it },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
 
                 // Search bar
                 OutlinedTextField(
@@ -271,6 +257,7 @@ fun ContactsScreen(
                             proDataMode = proDataMode,
                             onClick = { onOpenContactDetail(summary.contact.id) },
                             onRequestDelete = { contactPendingDelete = summary },
+                            modifier = Modifier.animateItem(),
                         )
                     }
                 }
@@ -312,6 +299,7 @@ fun ContactsScreen(
                                 proDataMode = proDataMode,
                                 onClick = { onOpenRecordDetail(rec) },
                                 onRequestDelete = { recordPendingDelete = rec },
+                                modifier = Modifier.animateItem(),
                             )
                         }
                     }
@@ -331,6 +319,7 @@ fun ContactsScreen(
                                 proDataMode = proDataMode,
                                 onClick = { onOpenRecordDetail(rec) },
                                 onRequestDelete = { recordPendingDelete = rec },
+                                modifier = Modifier.animateItem(),
                             )
                         }
                     }
@@ -499,36 +488,12 @@ fun ContactsScreen(
 }
 
 @Composable
-private fun SegmentTabButton(
-    title: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) ZhiweiPalette.IvoryCard else ZhiweiPalette.OatContainer)
-            .clickable(onClick = onClick)
-            .padding(vertical = 9.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            ),
-            color = if (selected) ZhiweiPalette.CharcoalInk else ZhiweiPalette.WarmGraphite,
-        )
-    }
-}
-
-@Composable
 private fun ContactSummaryCard(
     summary: ContactSummary,
     proDataMode: Boolean,
     onClick: () -> Unit,
     onRequestDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val latest = summary.latestRecord
     val delta = summary.latestDelta
@@ -550,9 +515,10 @@ private fun ContactSummaryCard(
     val relativeStr = latest?.let { formatRelativeDaysLabel(it.happenedAtMs) } ?: "刚新建"
 
     PaperCard(
+        modifier = modifier,
         containerColor = ZhiweiPalette.IvoryCard,
         borderColor = ZhiweiPalette.InkOutline,
-        cornerRadius = 16.dp,
+        cornerRadius = 18.dp,
         onClick = onClick,
     ) {
         Row(
@@ -653,6 +619,7 @@ private fun TimelineRecordRow(
     proDataMode: Boolean,
     onClick: () -> Unit,
     onRequestDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val dateFmt = remember { SimpleDateFormat("MM/dd", Locale.US) }
     val dotColor = when (record.patternId.tone) {
@@ -662,9 +629,10 @@ private fun TimelineRecordRow(
     }
 
     PaperCard(
+        modifier = modifier,
         containerColor = ZhiweiPalette.IvoryCard,
         borderColor = ZhiweiPalette.InkOutline,
-        cornerRadius = 14.dp,
+        cornerRadius = 16.dp,
         onClick = onClick,
     ) {
         Row(

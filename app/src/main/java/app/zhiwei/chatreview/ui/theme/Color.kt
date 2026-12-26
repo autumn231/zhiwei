@@ -68,4 +68,5 @@ object ZhiweiPalette {
     val GlowWarmClosing = Color(0xFFF6E8DA)       // 暖杏浅晕
     val GlowLow = Color(0xFFEDE7E1)               // 浅砂底
     val CoolBoundaryInk = Color(0xFF6E5E58)       // 哑光黛灰
+    val IvoryHighlight = Color(0xFFFFFEFB)        // 暖纸高光
 }

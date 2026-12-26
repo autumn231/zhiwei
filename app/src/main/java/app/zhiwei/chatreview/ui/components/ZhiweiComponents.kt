@@ -1,8 +1,10 @@
 package app.zhiwei.chatreview.ui.components
 
 import android.animation.ValueAnimator
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -316,7 +318,9 @@ fun TemperatureScaleBar(
     positionFraction: Float,
     accentColor: Color,
     modifier: Modifier = Modifier,
+    settlePulseProgress: Float = 0f,
 ) {
+    val reduceMotion = rememberReduceMotion()
     val stops = listOf("偏凉", "平淡", "客套", "温和", "融洽")
     val clamped = positionFraction.coerceIn(0.04f, 0.96f)
     val activeStopIndex = (clamped * (stops.size - 1)).roundToInt().coerceIn(0, stops.lastIndex)
@@ -329,11 +333,11 @@ fun TemperatureScaleBar(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(22.dp),
+                .height(28.dp),
         ) {
             val trackH = 7.dp.toPx()
             val trackY = (size.height - trackH) / 2f
-            val padX = 9.dp.toPx()
+            val padX = 11.dp.toPx()
             val trackW = (size.width - padX * 2).coerceAtLeast(1f)
             val gradient = Brush.horizontalGradient(
                 colors = listOf(
@@ -352,34 +356,72 @@ fun TemperatureScaleBar(
                 size = Size(trackW, trackH),
                 cornerRadius = CornerRadius(trackH / 2f),
             )
+
+            // Subtle 5-stop optical tick markers embedded in track
+            val tickRadius = 1.5.dp.toPx()
+            for (i in 1 until stops.lastIndex) {
+                val tx = padX + trackW * (i.toFloat() / stops.lastIndex)
+                drawCircle(
+                    color = ZhiweiPalette.IvoryHighlight.copy(alpha = 0.65f),
+                    radius = tickRadius,
+                    center = Offset(tx, size.height / 2f),
+                )
+            }
+
             val thumbX = padX + trackW * clamped
             val thumbY = size.height / 2f
+
+            // Ambient soft halo glow behind thumb
             drawCircle(
-                color = ZhiweiPalette.IvoryCard,
-                radius = 8.dp.toPx(),
+                color = accentColor.copy(alpha = 0.16f),
+                radius = 13.dp.toPx(),
+                center = Offset(thumbX, thumbY),
+            )
+            // Subtle settle ripple ring synced with ResultEntranceState
+            if (!reduceMotion && settlePulseProgress > 0f) {
+                val pulseAlpha = ((1f - settlePulseProgress * 0.85f) * 0.42f).coerceIn(0f, 0.42f)
+                drawCircle(
+                    color = accentColor.copy(alpha = pulseAlpha),
+                    radius = (8.5f + settlePulseProgress * 7.5f).dp.toPx(),
+                    center = Offset(thumbX, thumbY),
+                    style = Stroke(width = 1.5.dp.toPx()),
+                )
+            }
+            drawCircle(
+                color = ZhiweiPalette.IvoryHighlight,
+                radius = 8.5.dp.toPx(),
                 center = Offset(thumbX, thumbY),
             )
             drawCircle(
                 color = accentColor,
-                radius = 8.dp.toPx(),
+                radius = 8.5.dp.toPx(),
                 center = Offset(thumbX, thumbY),
                 style = Stroke(width = 3.dp.toPx()),
             )
+            drawCircle(
+                color = accentColor,
+                radius = 2.6.dp.toPx(),
+                center = Offset(thumbX, thumbY),
+            )
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             stops.forEachIndexed { idx, label ->
                 val isActive = idx == activeStopIndex
+                val labelColor by animateColorAsState(
+                    targetValue = if (isActive) accentColor else ZhiweiPalette.StoneMuted,
+                    animationSpec = if (reduceMotion) snap() else tween(200, easing = ZhiweiMotion.EmphasizedDecelerate),
+                    label = "tempStopColor_$idx",
+                )
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 12.sp,
+                    style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                     ),
-                    color = if (isActive) accentColor else ZhiweiPalette.StoneMuted,
+                    color = labelColor,
                 )
             }
         }
@@ -417,11 +459,11 @@ fun ConsumerMetricProgressBar(
                 color = valueColor,
             )
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(7.dp))
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp),
+                .height(7.dp),
         ) {
             val r = CornerRadius(size.height / 2f)
             drawRoundRect(
@@ -433,10 +475,91 @@ fun ConsumerMetricProgressBar(
             val fillW = (size.width * clamped).coerceAtLeast(if (clamped > 0f) size.height else 0f)
             if (fillW > 0f) {
                 drawRoundRect(
-                    color = barColor,
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(barColor.copy(alpha = 0.78f), barColor),
+                        startX = 0f,
+                        endX = fillW,
+                    ),
                     topLeft = Offset.Zero,
                     size = Size(fillW, size.height),
                     cornerRadius = r,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ZhiweiSegmentedControl(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelectIndex: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val reduceMotion = rememberReduceMotion()
+    val clampedSelected = selectedIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0))
+    val animatedPos by animateFloatAsState(
+        targetValue = clampedSelected.toFloat(),
+        animationSpec = if (reduceMotion) snap() else ZhiweiMotion.tabIndicatorSpring(),
+        label = "segmentedIndicatorPos",
+    )
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(ZhiweiPalette.OatContainer)
+            .padding(3.dp)
+            .drawBehind {
+                if (options.isEmpty()) return@drawBehind
+                val slotW = size.width / options.size
+                val left = slotW * animatedPos
+                val radius = CornerRadius(11.dp.toPx())
+                drawRoundRect(
+                    color = ZhiweiPalette.IvoryCard,
+                    topLeft = Offset(left, 0f),
+                    size = Size(slotW, size.height),
+                    cornerRadius = radius,
+                )
+                drawRoundRect(
+                    color = ZhiweiPalette.InkOutline.copy(alpha = 0.7f),
+                    topLeft = Offset(left, 0f),
+                    size = Size(slotW, size.height),
+                    cornerRadius = radius,
+                    style = Stroke(width = 0.8.dp.toPx()),
+                )
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        options.forEachIndexed { idx, title ->
+            val isSelected = idx == clampedSelected
+            val closeness = (1f - abs(animatedPos - idx)).coerceIn(0f, 1f)
+            val textColor = lerp(ZhiweiPalette.WarmGraphite, ZhiweiPalette.CharcoalInk, closeness)
+            val interactionSource = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 40.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .zhiweiPressScale(interactionSource, targetScale = 0.97f)
+                    .semantics {
+                        selected = isSelected
+                        role = Role.Tab
+                    }
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = { onSelectIndex(idx) },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = if (closeness >= 0.5f) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = textColor,
+                    maxLines = 1,
                 )
             }
         }
@@ -448,15 +571,19 @@ fun PaperCard(
     modifier: Modifier = Modifier,
     containerColor: Color = ZhiweiPalette.IvoryCard,
     borderColor: Color = ZhiweiPalette.InkOutline,
-    cornerRadius: Dp = 16.dp,
+    cornerRadius: Dp = 18.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     if (onClick != null) {
+        val interactionSource = remember { MutableInteractionSource() }
         Surface(
             onClick = onClick,
-            modifier = modifier.fillMaxWidth(),
+            interactionSource = interactionSource,
+            modifier = modifier
+                .fillMaxWidth()
+                .zhiweiPressScale(interactionSource, targetScale = 0.985f),
             shape = shape,
             color = containerColor,
             border = BorderStroke(1.dp, borderColor),
@@ -655,18 +782,32 @@ fun SoftTagChip(
     borderColor: Color = if (selected) ZhiweiPalette.SagePrimary.copy(alpha = 0.55f) else ZhiweiPalette.InkOutline,
     onClick: (() -> Unit)? = null,
 ) {
+    val reduceMotion = rememberReduceMotion()
+    val colorSpec = if (reduceMotion) snap<Color>() else tween(180, easing = ZhiweiMotion.EmphasizedDecelerate)
+    val animBg by animateColorAsState(backgroundColor, animationSpec = colorSpec, label = "chipBg")
+    val animFg by animateColorAsState(contentColor, animationSpec = colorSpec, label = "chipFg")
+    val animBorder by animateColorAsState(borderColor, animationSpec = colorSpec, label = "chipBorder")
+    val interactionSource = remember { MutableInteractionSource() }
+
     val base = modifier
+        .let { if (onClick != null) it.zhiweiPressScale(interactionSource, targetScale = 0.96f) else it }
         .clip(RoundedCornerShape(999.dp))
-        .background(backgroundColor)
-        .border(1.dp, borderColor, RoundedCornerShape(999.dp))
-        .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+        .background(animBg)
+        .border(1.dp, animBorder, RoundedCornerShape(999.dp))
+        .let {
+            if (onClick != null) {
+                it.clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            } else {
+                it
+            }
+        }
         .padding(horizontal = 10.dp, vertical = 5.dp)
 
     Box(modifier = base, contentAlignment = Alignment.Center) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium,
-            color = contentColor,
+            color = animFg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

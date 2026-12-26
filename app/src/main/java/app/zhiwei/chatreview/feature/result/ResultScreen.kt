@@ -1,6 +1,10 @@
 package app.zhiwei.chatreview.feature.result
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -9,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,6 +64,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -78,9 +85,14 @@ import app.zhiwei.chatreview.ui.components.ConsumerMetricProgressBar
 import app.zhiwei.chatreview.ui.components.PaperCard
 import app.zhiwei.chatreview.ui.components.SoftTagChip
 import app.zhiwei.chatreview.ui.components.TemperatureScaleBar
+import app.zhiwei.chatreview.ui.components.ZhiweiMotion
 import app.zhiwei.chatreview.ui.components.ZhiweiTopBar
+import app.zhiwei.chatreview.ui.components.rememberReduceMotion
 import app.zhiwei.chatreview.ui.components.rememberResultEntranceState
+import app.zhiwei.chatreview.ui.components.zhiweiPressScale
+import app.zhiwei.chatreview.ui.components.zhiweiStaggerReveal
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
+import app.zhiwei.chatreview.ui.theme.ZhiweiRadii
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -119,8 +131,36 @@ fun ResultScreen(
     }
     var showDeleteHistoryDialog by remember { mutableStateOf(false) }
 
+    val reduceMotion = rememberReduceMotion()
     val entrance = rememberResultEntranceState(key = output)
-    val animatedScore = (output.engagementScore * entrance.bloomProgress).roundToInt()
+    val wasInitiallyExpanded = remember(output, proDataMode, initialDetailsExpanded) {
+        proDataMode || initialDetailsExpanded
+    }
+    val manualDetailsReveal = remember(output, reduceMotion) {
+        Animatable(if (reduceMotion || wasInitiallyExpanded) 1f else 0f)
+    }
+    LaunchedEffect(detailsExpanded, reduceMotion) {
+        if (!wasInitiallyExpanded && detailsExpanded) {
+            if (reduceMotion) {
+                manualDetailsReveal.snapTo(1f)
+            } else {
+                manualDetailsReveal.snapTo(0f)
+                manualDetailsReveal.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = 520,
+                        easing = ZhiweiMotion.ResultEaseOutCubic,
+                    ),
+                )
+            }
+        }
+    }
+    val detailsProgress = if (wasInitiallyExpanded) {
+        entrance.bloomProgress
+    } else {
+        manualDetailsReveal.value.coerceIn(0f, 1f)
+    }
+    val animatedScore = (output.engagementScore * detailsProgress).roundToInt()
     val targetTempPos = remember(output, conclusion.pattern) {
         computeTemperaturePosition(output, conclusion.pattern)
     }
@@ -242,8 +282,10 @@ fun ResultScreen(
                             ) {
                                 Text("改对话", color = ZhiweiPalette.CharcoalInk)
                             }
+                            val archiveInteraction = remember { MutableInteractionSource() }
                             Button(
                                 onClick = if (isAlreadyArchived) onStartNewReview else onOpenArchiveSheet,
+                                interactionSource = archiveInteraction,
                                 shape = RoundedCornerShape(999.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = ZhiweiPalette.SagePrimary,
@@ -251,7 +293,8 @@ fun ResultScreen(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp),
+                                    .height(48.dp)
+                                    .zhiweiPressScale(archiveInteraction, targetScale = 0.96f),
                             ) {
                                 val ctaText = when {
                                     isAlreadyArchived -> "解读下一段"
@@ -325,10 +368,7 @@ fun ResultScreen(
 
                     Text(
                         text = conclusion.headline,
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontSize = 21.sp,
-                            lineHeight = 31.sp,
-                        ),
+                        style = MaterialTheme.typography.headlineSmall,
                         color = ZhiweiPalette.CharcoalInk,
                     )
 
@@ -337,6 +377,7 @@ fun ResultScreen(
                     TemperatureScaleBar(
                         positionFraction = animatedTempPos,
                         accentColor = accentColor,
+                        settlePulseProgress = entrance.settlePulseProgress,
                     )
 
                     if (conclusion.shortDialogueNote != null) {
@@ -364,24 +405,28 @@ fun ResultScreen(
                 }
             }
 
-            // 2. Actionable Advice Card: 接下来怎么接
+            // 2. Actionable Advice Card: 接下来怎么接 (Support 1: 55ms overlap, composite-only)
             PaperCard(
+                modifier = Modifier.zhiweiStaggerReveal(key = output, delayMs = 55, offsetDp = 8.dp),
                 containerColor = ZhiweiPalette.IvoryCard,
                 borderColor = ZhiweiPalette.InkOutline,
-                cornerRadius = 18.dp,
+                cornerRadius = ZhiweiRadii.Card,
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(IntrinsicSize.Min),
+                        .height(IntrinsicSize.Min)
+                        .padding(start = 14.dp, end = 18.dp, top = 16.dp, bottom = 16.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(4.dp)
+                            .width(3.5.dp)
                             .fillMaxHeight()
+                            .clip(RoundedCornerShape(999.dp))
                             .background(accentColor),
                     )
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "接下来怎么接",
                             style = MaterialTheme.typography.labelLarge,
@@ -392,17 +437,13 @@ fun ResultScreen(
                             text = conclusion.recommendedStance,
                             style = MaterialTheme.typography.bodyLarge.copy(
                                 fontWeight = FontWeight.SemiBold,
-                                lineHeight = 24.sp,
                             ),
                             color = ZhiweiPalette.CharcoalInk,
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
                             text = "尽量别这样：${conclusion.pitfallReminder}",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 13.sp,
-                                lineHeight = 20.sp,
-                            ),
+                            style = MaterialTheme.typography.bodySmall,
                             color = ZhiweiPalette.WarmGraphite,
                         )
                     }
@@ -424,12 +465,13 @@ fun ResultScreen(
                 )
             }
 
-            // 3. Natural Dialogue Observations: 对话里的小细节
+            // 3. Natural Dialogue Observations: 对话里的小细节 (Support 2: 100ms overlap)
             if (conclusion.observations.isNotEmpty()) {
                 PaperCard(
+                    modifier = Modifier.zhiweiStaggerReveal(key = output, delayMs = 100, offsetDp = 6.dp),
                     containerColor = ZhiweiPalette.LinenLow,
                     borderColor = ZhiweiPalette.InkOutline,
-                    cornerRadius = 16.dp,
+                    cornerRadius = ZhiweiRadii.Card,
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -443,10 +485,7 @@ fun ResultScreen(
                         conclusion.observations.forEach { obs ->
                             Text(
                                 text = "· $obs",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 13.sp,
-                                    lineHeight = 20.sp,
-                                ),
+                                style = MaterialTheme.typography.bodySmall,
                                 color = ZhiweiPalette.WarmGraphite,
                             )
                         }
@@ -455,16 +494,22 @@ fun ResultScreen(
             }
 
             // 4. Second Layer: Collapsible Data Details (default collapsed unless proDataMode)
+            val chevronRotation by animateFloatAsState(
+                targetValue = if (detailsExpanded) 180f else 0f,
+                animationSpec = if (reduceMotion) snap() else ZhiweiMotion.tabIconSpring(),
+                label = "detailsChevronRotation",
+            )
             PaperCard(
+                modifier = Modifier.zhiweiStaggerReveal(key = output, delayMs = 130, offsetDp = 6.dp),
                 containerColor = ZhiweiPalette.IvoryCard,
                 borderColor = ZhiweiPalette.InkOutline,
-                cornerRadius = 18.dp,
+                cornerRadius = ZhiweiRadii.Card,
             ) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 44.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                             .clickable { detailsExpanded = !detailsExpanded },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -478,17 +523,48 @@ fun ResultScreen(
                             },
                             color = if (detailsExpanded) ZhiweiPalette.CharcoalInk else ZhiweiPalette.WarmGraphite,
                         )
-                        Text(
-                            text = if (detailsExpanded) "收起 ⌃" else "展开 ⌄",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = ZhiweiPalette.SagePrimary,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = if (detailsExpanded) "收起" else "展开",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = ZhiweiPalette.SagePrimary,
+                            )
+                            Spacer(Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = ZhiweiPalette.SagePrimary,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .graphicsLayer { rotationZ = chevronRotation },
+                            )
+                        }
                     }
 
                     AnimatedVisibility(
                         visible = detailsExpanded,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut(),
+                        enter = expandVertically(
+                            animationSpec = if (reduceMotion) snap() else tween(
+                                durationMillis = ZhiweiMotion.EXPAND_ENTER_MS,
+                                easing = ZhiweiMotion.EmphasizedDecelerate,
+                            ),
+                        ) + fadeIn(
+                            animationSpec = if (reduceMotion) snap() else tween(
+                                durationMillis = 220,
+                                easing = ZhiweiMotion.EmphasizedDecelerate,
+                            ),
+                        ),
+                        exit = shrinkVertically(
+                            animationSpec = if (reduceMotion) snap() else tween(
+                                durationMillis = ZhiweiMotion.EXPAND_EXIT_MS,
+                                easing = ZhiweiMotion.EmphasizedAccelerate,
+                            ),
+                        ) + fadeOut(
+                            animationSpec = if (reduceMotion) snap() else tween(
+                                durationMillis = 140,
+                                easing = ZhiweiMotion.EmphasizedAccelerate,
+                            ),
+                        ),
                     ) {
                         Column(
                             modifier = Modifier.padding(top = 8.dp),
@@ -548,24 +624,24 @@ fun ResultScreen(
                             }
 
                             // 4 Human-Readable Progress Bars (replacing obscure radar triangle)
-                            val engInt = output.engagementScore.roundToInt()
-                            val warmInt = output.warmthScore.roundToInt()
-                            val closePct = (output.closingProb * 100f).roundToInt()
-                            val sarcPct = (output.sarcasmProb * 100f).roundToInt()
+                            val engInt = (output.engagementScore * detailsProgress).roundToInt()
+                            val warmInt = (output.warmthScore * detailsProgress).roundToInt()
+                            val closePct = (output.closingProb * 100f * detailsProgress).roundToInt()
+                            val sarcPct = (output.sarcasmProb * 100f * detailsProgress).roundToInt()
 
                             ConsumerMetricProgressBar(
                                 label = "接话热情",
                                 levelText = scoreLevelLabel(output.engagementScore),
                                 valueText = "$engInt",
-                                progress = (output.engagementScore / 100f) * entrance.bloomProgress,
+                                progress = (output.engagementScore / 100f) * detailsProgress,
                                 barColor = ZhiweiPalette.SagePrimary,
-                                valueColor = if (engInt >= 60) ZhiweiPalette.SagePrimary else ZhiweiPalette.WarmGraphite,
+                                valueColor = if (output.engagementScore.roundToInt() >= 60) ZhiweiPalette.SagePrimary else ZhiweiPalette.WarmGraphite,
                             )
                             ConsumerMetricProgressBar(
                                 label = "字面客气",
                                 levelText = scoreLevelLabel(output.warmthScore),
                                 valueText = "$warmInt",
-                                progress = (output.warmthScore / 100f) * entrance.bloomProgress,
+                                progress = (output.warmthScore / 100f) * detailsProgress,
                                 barColor = if (output.warmthScore - output.engagementScore >= 18f) {
                                     ZhiweiPalette.TerracottaRisk
                                 } else {
@@ -581,7 +657,7 @@ fun ResultScreen(
                                 label = "想结束话题倾向",
                                 levelText = conclusion.closingLevel.label,
                                 valueText = "$closePct%",
-                                progress = output.closingProb * entrance.bloomProgress,
+                                progress = output.closingProb * detailsProgress,
                                 barColor = if (output.closingProb >= 0.45f) ZhiweiPalette.TerracottaRisk else ZhiweiPalette.SlateSecondary,
                                 valueColor = if (output.closingProb >= 0.45f) ZhiweiPalette.TerracottaRisk else ZhiweiPalette.WarmGraphite,
                             )
@@ -589,7 +665,7 @@ fun ResultScreen(
                                 label = "话里有话倾向",
                                 levelText = conclusion.sarcasmLevel.label,
                                 valueText = "$sarcPct%",
-                                progress = output.sarcasmProb * entrance.bloomProgress,
+                                progress = output.sarcasmProb * detailsProgress,
                                 barColor = if (output.sarcasmProb >= 0.45f) ZhiweiPalette.TerracottaRisk else ZhiweiPalette.SlateSecondary,
                                 valueColor = if (output.sarcasmProb >= 0.45f) ZhiweiPalette.TerracottaRisk else ZhiweiPalette.WarmGraphite,
                             )
