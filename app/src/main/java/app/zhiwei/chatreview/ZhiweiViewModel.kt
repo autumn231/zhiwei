@@ -246,6 +246,18 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun selectBottomTab(dest: ZhiweiDestination) {
+        if (dest == ZhiweiDestination.Home) {
+            ocrPipeline.cleanupAllImportCache()
+            _uiState.update { it.copy(backStack = listOf(ZhiweiDestination.Home), showArchiveSheet = false) }
+        } else {
+            _uiState.update { state ->
+                if (state.currentDestination == dest) state
+                else state.copy(backStack = listOf(ZhiweiDestination.Home, dest), showArchiveSheet = false)
+            }
+        }
+    }
+
     fun navigateTo(dest: ZhiweiDestination) {
         if (dest is ZhiweiDestination.ContactDetail) {
             loadContactDetail(dest.contactId)
@@ -886,6 +898,10 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setArchivePromptMode(mode: ArchivePromptMode) {
         settingsStore.setArchivePromptMode(mode)
+    }
+
+    fun setProDataMode(enabled: Boolean) {
+        settingsStore.setProDataMode(enabled)
     }
 
     fun setStorageMode(mode: StorageMode, purgeExistingTexts: Boolean) {

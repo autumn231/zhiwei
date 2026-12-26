@@ -77,16 +77,16 @@ object TrendShareModelBuilder {
 
     fun computeTrendSummary(sortedRecords: List<AnalysisRecord>): String {
         if (sortedRecords.isEmpty()) return "暂无记录"
-        if (sortedRecords.size == 1) return "单次基准"
+        if (sortedRecords.size == 1) return "初次记录"
         val recent = sortedRecords.takeLast(minOf(3, sortedRecords.size))
         val firstRecent = recent.first().engagementScore
         val lastRecent = recent.last().engagementScore
         val diff = lastRecent - firstRecent
         return when {
-            diff >= 8f -> "近期持续回升"
-            diff >= 3f -> "近期小幅回暖"
-            diff <= -8f -> "近期明显走低"
-            diff <= -3f -> "近期略有回落"
+            diff >= 8f -> "整体在慢慢升温"
+            diff >= 3f -> "最近有在升温"
+            diff <= -8f -> "最近明显变凉"
+            diff <= -3f -> "最近节奏略放缓"
             else -> "整体保持平稳"
         }
     }

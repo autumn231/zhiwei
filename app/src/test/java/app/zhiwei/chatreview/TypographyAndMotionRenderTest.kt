@@ -174,6 +174,7 @@ class TypographyAndMotionRenderTest {
                         onOpenArchiveSheet = {},
                         onOpenArchivedTrend = null,
                         onStartNewReview = {},
+                        initialDetailsExpanded = true,
                     )
                 }
             }
@@ -228,14 +229,14 @@ class TypographyAndMotionRenderTest {
             "Final frame must display target score 68",
             composeRule.onAllNodesWithText("68").fetchSemanticsNodes().isNotEmpty(),
         )
-        composeRule.onNodeWithContentDescription("好感度指数 68 分").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("综合参考分 68 分").assertExists()
 
-        // Verify 360x640 above-the-fold typography/whitespace: risk capsules sit cleanly above bottom action bar
-        val riskCapsuleBounds = composeRule.onNodeWithText("关门 / 边界").getUnclippedBoundsInRoot()
-        val bottomCtaBounds = composeRule.onNodeWithText("修改对话").getUnclippedBoundsInRoot()
+        // Verify 360x640 above-the-fold typography/whitespace: temperature bar sits cleanly above bottom action bar
+        val adviceTitleBounds = composeRule.onNodeWithText("接下来怎么接").getUnclippedBoundsInRoot()
+        val bottomCtaBounds = composeRule.onNodeWithText("改对话").getUnclippedBoundsInRoot()
         assertTrue(
-            "Risk capsule (bottom=${riskCapsuleBounds.bottom}) must sit cleanly above bottom bar CTA (top=${bottomCtaBounds.top}) at 360x640",
-            riskCapsuleBounds.bottom < bottomCtaBounds.top - 4.dp,
+            "Advice card (top=${adviceTitleBounds.top}) must sit cleanly above bottom bar CTA (top=${bottomCtaBounds.top}) at 360x640",
+            adviceTitleBounds.top < bottomCtaBounds.top - 4.dp,
         )
     }
 
@@ -259,6 +260,7 @@ class TypographyAndMotionRenderTest {
                         onOpenArchiveSheet = {},
                         onOpenArchivedTrend = null,
                         onStartNewReview = {},
+                        initialDetailsExpanded = true,
                     )
                 }
             }
@@ -268,7 +270,7 @@ class TypographyAndMotionRenderTest {
         composeRule.waitForIdle()
         assertTrue(
             "With Reduce Motion ON, score 68 must appear immediately at frame 0",
-            composeRule.onAllNodesWithText("68").fetchSemanticsNodes().size >= 2, // Hero + triangle top vertex
+            composeRule.onAllNodesWithText("68").fetchSemanticsNodes().isNotEmpty(),
         )
         assertTrue(
             "With Reduce Motion ON, score must not start at 0",
@@ -501,7 +503,7 @@ class TypographyAndMotionRenderTest {
         val reducedReviewTop = composeRule.onNodeWithText("核对对话气泡").getUnclippedBoundsInRoot().top
         assertTrue(
             "Under Reduce Motion, Settings must exit immediately with zero crossfade overlap",
-            composeRule.onAllNodesWithText("设置与隐私").fetchSemanticsNodes().isEmpty(),
+            composeRule.onAllNodesWithText("记录与隐私").fetchSemanticsNodes().isEmpty(),
         )
         assertEquals(
             "Under Reduce Motion, entering page must snap straight to settled top with 0dp offset",

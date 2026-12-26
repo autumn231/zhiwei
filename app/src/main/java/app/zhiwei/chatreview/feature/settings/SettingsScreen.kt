@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,8 +19,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -64,6 +69,8 @@ import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
 import app.zhiwei.chatreview.core.storage.UserSettings
 import app.zhiwei.chatreview.ui.components.PaperCard
 import app.zhiwei.chatreview.ui.components.SoftTagChip
+import app.zhiwei.chatreview.ui.components.ZhiweiBottomNavBar
+import app.zhiwei.chatreview.ui.components.ZhiweiBottomTab
 import app.zhiwei.chatreview.ui.components.ZhiweiTopBar
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
 import java.util.Locale
@@ -91,6 +98,10 @@ fun SettingsScreen(
     onInstallUpdateApk: () -> Unit,
     onDismissUpdateDialog: () -> Unit,
     modifier: Modifier = Modifier,
+    onSetProDataMode: (Boolean) -> Unit = {},
+    onSelectBottomTab: (ZhiweiBottomTab) -> Unit = { tab ->
+        if (tab == ZhiweiBottomTab.INTERPRET) onBack()
+    },
     aiDraftConfig: AiDraftConfig = AiDraftConfig(),
     onSetAiDraftEnabled: (Boolean) -> Unit = {},
     onSaveAiDraftConfig: (LlmProviderPreset, String, String, String?) -> Unit = { _, _, _, _ -> },
@@ -107,16 +118,18 @@ fun SettingsScreen(
     var contactPendingDelete by remember { mutableStateOf<ContactSummary?>(null) }
     var showWipeConfirmDialog by remember { mutableStateOf(false) }
     var showDisclaimerDialog by remember { mutableStateOf(false) }
+    var showPrivacyWhitepaperDialog by remember { mutableStateOf(false) }
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
     var showAiKeyConfigDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = ZhiweiPalette.PaperSurface,
+        contentWindowInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout),
         topBar = {
             ZhiweiTopBar(
-                title = "设置与隐私",
-                onBack = onBack,
+                title = "我的",
+                onBack = null,
                 trailing = {
                     Text(
                         text = "v${BuildConfig.VERSION_NAME}",
@@ -125,6 +138,12 @@ fun SettingsScreen(
                         modifier = Modifier.padding(end = 14.dp),
                     )
                 },
+            )
+        },
+        bottomBar = {
+            ZhiweiBottomNavBar(
+                selectedTab = ZhiweiBottomTab.MINE,
+                onSelectTab = onSelectBottomTab,
             )
         },
     ) { innerPadding ->
@@ -137,96 +156,92 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Pure offline zero-internet hero banner
+            // Lightweight calm privacy assurance bar (tap to expand full whitepaper)
             PaperCard(
-                containerColor = ZhiweiPalette.CeladonContainer.copy(alpha = 0.72f),
-                borderColor = ZhiweiPalette.SagePrimary.copy(alpha = 0.35f),
+                containerColor = ZhiweiPalette.GlowPositive,
+                borderColor = ZhiweiPalette.SagePrimary.copy(alpha = 0.25f),
                 cornerRadius = 16.dp,
+                onClick = { showPrivacyWhitepaperDialog = true },
             ) {
                 Row(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(ZhiweiPalette.SagePrimary),
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f),
                     ) {
-                        Text("✓", style = MaterialTheme.typography.titleLarge, color = ZhiweiPalette.OnSagePrimary)
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(ZhiweiPalette.SagePrimary),
+                        )
+                        Spacer(Modifier.width(10.dp))
                         Text(
-                            text = if (aiDraftConfig.enabled) {
-                                "本机离线推理 · AI 草稿按需联网"
-                            } else {
-                                "本机离线推理 · 聊天内容永不上云"
-                            },
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            text = "所有分析都在手机本地完成，聊天记录不会上传",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                             color = ZhiweiPalette.OnCeladonContainer,
                         )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = if (aiDraftConfig.enabled) {
-                                "好感度推理、OCR 与加密档案全程本机离线；仅在手动检查更新或点击生成 AI 回复草稿时联网。"
-                            } else {
-                                "推理、OCR 与加密档案全部在手机本地运行，绝不上传聊天记录与微信截图；仅在手动检查更新时连接网络。"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ZhiweiPalette.OnCeladonContainer.copy(alpha = 0.85f),
-                        )
                     }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "详情 ›",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ZhiweiPalette.SagePrimary,
+                    )
                 }
             }
 
-            // Section 1: Local archive & data control
-            SectionLabel("本机档案与数据控制")
+            // Group 1: 记录与隐私
+            SectionLabel("记录与隐私")
             PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 16.dp) {
                 SettingRow(
-                    title = "归档方式",
-                    subtitle = "默认不自动写入，按需在结果页点击归档",
-                    trailingText = settings.archivePromptMode.shortLabel,
-                    onClick = { showArchiveModeDialog = true },
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
-                SettingRow(
-                    title = "档案保存内容",
-                    subtitle = "SQLCipher AES-256 整库加密 · 可选开启加密对话文本",
+                    title = "保存方式",
+                    subtitle = "记录全部加密存在本机，默认不留聊天原文",
                     trailingText = settings.storageMode.shortLabel,
                     onClick = { showStorageModeDialog = true },
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
                 SettingRow(
-                    title = "结构化备份导出",
-                    subtitle = "经系统文件选择器导出明文 JSON / CSV",
+                    title = "记录提醒",
+                    subtitle = "默认不打扰，解读完按需保存",
+                    trailingText = settings.archivePromptMode.shortLabel,
+                    onClick = { showArchiveModeDialog = true },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
+                SettingRow(
+                    title = "导出备份",
+                    subtitle = "导出备份文件到手机本地目录",
                     trailingText = "导出 ›",
                     onClick = { showExportDialog = true },
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
                 SettingRow(
-                    title = "按联系人 / 单条删除历史",
+                    title = "管理或清空记录",
                     subtitle = if (contacts.isEmpty() && totalRecordCount == 0) {
-                        "当前暂无已保存的加密历史记录"
+                        "当前还没有保存的记录"
                     } else {
-                        "共 ${contacts.size} 位联系人 · $totalRecordCount 条记录 · 支持按人删或逐条删"
+                        "共 ${contacts.size} 位对象 · $totalRecordCount 条记录"
                     },
                     trailingText = "管理 ›",
                     onClick = { showManageHistoryDialog = true },
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
                 SettingRow(
-                    title = "一键清空全部档案与记录",
-                    subtitle = "二次确认后物理清库、擦除空闲页并重置本地密钥",
+                    title = "彻底清空所有记录",
+                    subtitle = "清空后无法恢复，所有本机记录与对象一并清除",
                     trailingText = "清空",
                     isDestructive = true,
                     onClick = { showWipeConfirmDialog = true },
                 )
             }
 
-            // Section 1.5: Optional BYOK AI Reply Draft (default OFF)
-            SectionLabel("AI 回复草稿（可选 · 默认关闭）")
+            // Group 2: 回复灵感助手 (formerly BYOK AI reply draft)
+            SectionLabel("回复灵感助手")
             PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 16.dp) {
                 Row(
                     modifier = Modifier
@@ -237,13 +252,13 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "开启 AI 回复草稿",
+                            text = "开启回复灵感助手",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = ZhiweiPalette.CharcoalInk,
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "默认关闭、无 Key 完整闭环不变；开启后结合好感度结论与建议姿态生成可编辑草稿",
+                            text = "帮你顺着当下氛围起个回复草稿，默认关闭",
                             style = MaterialTheme.typography.labelSmall,
                             color = ZhiweiPalette.StoneMuted,
                         )
@@ -257,59 +272,59 @@ fun SettingsScreen(
                 }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
                 SettingRow(
-                    title = "自备 LLM API Key 与模型",
-                    subtitle = "${aiDraftConfig.providerPreset.displayName} · ${aiDraftConfig.modelName} · Android Keystore AES-256 加密存本机",
-                    trailingText = if (aiDraftConfig.hasApiKey) "已加密保存 ›" else "未配置 ›",
+                    title = "自定义接口与模型",
+                    subtitle = "${aiDraftConfig.providerPreset.displayName} · 仅在手动点击生成时联网",
+                    trailingText = if (aiDraftConfig.hasApiKey) "已配置 ›" else "去配置 ›",
                     onClick = { showAiKeyConfigDialog = true },
                 )
             }
 
-            // Section 2: On-device bundled models
-            SectionLabel("端侧内置模型（无需下载）")
+            // Group 3: 显示偏好
+            SectionLabel("显示偏好")
             PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 16.dp) {
-                val modelMb = modelStatus?.let {
-                    String.format(Locale.US, "%.1f MB", it.modelSizeBytes / 1048576.0)
-                } ?: "28.3 MB"
-                val modelSub = if (modelStatus?.isReady == true) {
-                    "$modelMb · ${modelStatus.vocabSize} 词表 · arm64-v8a · SHA-256 ${modelStatus.sha256Prefix}"
-                } else {
-                    modelStatus?.errorMessage ?: "正在校验内置 W4A32 模型…"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "专业数据模式",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = ZhiweiPalette.CharcoalInk,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "开启后在结果页和趋势页直接显示具体分值与原始维度",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ZhiweiPalette.StoneMuted,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = settings.proDataMode,
+                        onCheckedChange = onSetProDataMode,
+                        colors = SwitchDefaults.colors(checkedTrackColor = ZhiweiPalette.SagePrimary),
+                    )
                 }
-                ModelStatusRow(
-                    title = "好感度分析模型 · v5 W4A32",
-                    subtitle = modelSub,
-                    badge = if (modelStatus?.isReady == true) "已内置" else "加载中",
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
-                ModelStatusRow(
-                    title = "中文截图 OCR 引擎",
-                    subtitle = "PP-OCRv6 tiny 离线识别（ONNX） · 临时图离页即删",
-                    badge = "已内置",
-                )
             }
 
-            // Section 3: Boundary & About (Repo link, manual update check, diagnostics)
-            SectionLabel("边界与关于")
+            // Group 4: 关于知微 (technical diagnostics folded into secondary dialog)
+            SectionLabel("关于知微")
             PaperCard(containerColor = ZhiweiPalette.IvoryCard, cornerRadius = 16.dp) {
                 SettingRow(
-                    title = "分析边界与免责声明",
-                    subtitle = "仅评估对话表现信号，不替代现实沟通与关系判断",
+                    title = "使用边界说明",
+                    subtitle = "仅作对话表现参考，不替代现实沟通与判断",
                     trailingText = "查看 ›",
                     onClick = { showDisclaimerDialog = true },
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
-                SettingRow(
-                    title = "项目仓库",
-                    subtitle = "${UpdateLinks.REPO_DISPLAY} · 点击手动调用系统浏览器打开",
-                    trailingText = "打开 ›",
-                    onClick = onOpenRepoUrl,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
                 val updateTrailing = when (updateState) {
                     is AppUpdateUiState.Checking -> "检查中…"
                     is AppUpdateUiState.Downloading -> {
-                        val pct = updateState.progressFraction?.let { "${(it * 100).toInt()}%" } ?: "下载中…"
-                        pct
+                        updateState.progressFraction?.let { "${(it * 100).toInt()}%" } ?: "下载中…"
                     }
                     is AppUpdateUiState.UpdateAvailable -> "有新版 ›"
                     is AppUpdateUiState.ReadyToInstall,
@@ -319,27 +334,52 @@ fun SettingsScreen(
                 }
                 SettingRow(
                     title = "检查更新",
-                    subtitle = "默认不自动检查 · 点击在应用内检查并通过加速站（${UpdateLinks.MIRROR_HOST}）下载安装",
+                    subtitle = "当前版本 v${BuildConfig.VERSION_NAME} · 手动点击才联网检查",
                     trailingText = updateTrailing,
                     onClick = onCheckForUpdate,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp), color = ZhiweiPalette.InkOutline)
                 SettingRow(
-                    title = "关于知微与端侧诊断",
-                    subtitle = "ONNX Runtime · PP-OCRv6 tiny · SQLCipher · 聊天不上云 · ${BuildConfig.APPLICATION_ID}",
-                    trailingText = "端侧诊断 ›",
+                    title = "关于与本机诊断",
+                    subtitle = "查看本机离线组件状态、开源仓库与自检工具",
+                    trailingText = "查看 ›",
                     onClick = { showDiagnosticsDialog = true },
                 )
             }
-            Text(
-                text = "联网边界明示：好感度推理、OCR 与加密归档全程本机离线，默认绝不上传聊天记录或截图；网络权限仅用于你手动点击「检查更新」（经 ${UpdateLinks.MIRROR_HOST} 加速站）或你主动开启并自备 API Key 后手动生成 AI 回复草稿。",
-                style = MaterialTheme.typography.labelSmall,
-                color = ZhiweiPalette.StoneMuted,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
 
             Spacer(Modifier.height(12.dp))
         }
+    }
+
+    if (showPrivacyWhitepaperDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyWhitepaperDialog = false },
+            containerColor = ZhiweiPalette.IvoryCard,
+            title = { Text("隐私与数据安全", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "1. 纯本地分析：所有截图识别与语气解读都在你的手机上离线完成，聊天内容与原图不会上传服务器。",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        text = "2. 临时图自动清理：导入的聊天截图在识别后会自动清理，不保留原图，也不申请相册整库或通讯录权限。",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        text = "3. 本机加密存储：所有保存的关系记录均使用 SQLCipher AES-256 整库加密存储在手机本地，随时可单条删除或彻底清空。",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        text = "4. 联网边界：仅在你手动点击「检查更新」（经 ${UpdateLinks.MIRROR_HOST}）或主动开启「回复灵感助手」并点击生成时才会访问网络。",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPrivacyWhitepaperDialog = false }) { Text("我知道了") }
+            },
+        )
     }
 
     if (showArchiveModeDialog) {
@@ -725,14 +765,49 @@ fun SettingsScreen(
     }
 
     if (showDiagnosticsDialog) {
+        val modelMb = modelStatus?.let {
+            String.format(Locale.US, "%.1f MB", it.modelSizeBytes / 1048576.0)
+        } ?: "28.3 MB"
         AlertDialog(
             onDismissRequest = { showDiagnosticsDialog = false },
             containerColor = ZhiweiPalette.IvoryCard,
-            title = { Text("端侧诊断（工程自检）", style = MaterialTheme.typography.titleLarge) },
+            title = { Text("关于与本机诊断", style = MaterialTheme.typography.titleLarge) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 400.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
-                        text = "验证内置 W4A32 模型与 8K 分词器在当前设备上的 4 组基准推理误差（门槛 ≤0.10）。",
+                        text = "知微 v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) · ${BuildConfig.APPLICATION_ID}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = ZhiweiPalette.CharcoalInk,
+                    )
+                    Text(
+                        text = if (modelStatus?.isReady == true) {
+                            "推理模型：v5 W4A32 · $modelMb · ${modelStatus.vocabSize} 词表 · arm64-v8a · SHA-256 ${modelStatus.sha256Prefix}"
+                        } else {
+                            "推理模型：${modelStatus?.errorMessage ?: "初始化中…"}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ZhiweiPalette.WarmGraphite,
+                    )
+                    Text(
+                        text = "OCR 引擎：PP-OCRv6 tiny (ONNX Runtime) · 加密库：SQLCipher AES-256",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ZhiweiPalette.WarmGraphite,
+                    )
+                    TextButton(
+                        onClick = onOpenRepoUrl,
+                        modifier = Modifier.align(Alignment.Start),
+                    ) {
+                        Text("开源仓库：${UpdateLinks.REPO_DISPLAY} ›", color = ZhiweiPalette.SagePrimary)
+                    }
+                    HorizontalDivider(color = ZhiweiPalette.InkOutline)
+                    Text(
+                        text = "本机自检：验证内置 W4A32 模型与分词器在当前设备上的 4 组基准推理误差（门槛 ≤0.10）。",
                         style = MaterialTheme.typography.bodySmall,
                         color = ZhiweiPalette.WarmGraphite,
                     )

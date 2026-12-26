@@ -53,7 +53,7 @@ class ConclusionRuleEngineTest {
         val shortRes = ConclusionRuleEngine.evaluate(makeOutput(eng = 72f, warm = 68f, turns = 3, otherTurns = 1))
         assertTrue(shortRes.isShortDialogue)
         assertNotNull(shortRes.shortDialogueNote)
-        assertTrue(shortRes.recommendedStance.contains("短片段"))
+        assertTrue(shortRes.recommendedStance.contains("先当参考"))
 
         val normalRes = ConclusionRuleEngine.evaluate(makeOutput(eng = 72f, warm = 68f, turns = 6, otherTurns = 3))
         assertFalse(normalRes.isShortDialogue)
@@ -65,7 +65,7 @@ class ConclusionRuleEngineTest {
         val res = ConclusionRuleEngine.evaluate(makeOutput(eng = 50f, warm = 73f, close = 0.25f, sarc = 0.10f))
         assertEquals(PatternId.POLITE_STEADY, res.pattern)
         assertNotNull(res.warmthGapWarning)
-        assertTrue(res.warmthGapWarning!!.contains("表面寒暄"))
+        assertTrue(res.warmthGapWarning!!.contains("字面上挺客气"))
     }
 
     @Test
@@ -106,6 +106,6 @@ class ConclusionRuleEngineTest {
         // Verify revised Restrained Care stance specifically
         val restrained = ConclusionRuleEngine.evaluate(makeOutput(68f, 53f, 0.09f, 0.05f))
         assertEquals(PatternId.RESTRAINED_CARE, restrained.pattern)
-        assertEquals("用实在真诚的回应接住对方，顺着聊下去或敲定下一步具体安排。", restrained.recommendedStance)
+        assertEquals("用实在真诚的话接住对方，顺着聊下去或敲定下一步具体安排。", restrained.recommendedStance)
     }
 }

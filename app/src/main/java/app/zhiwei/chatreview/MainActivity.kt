@@ -45,6 +45,7 @@ import app.zhiwei.chatreview.feature.review.ReviewScreen
 import app.zhiwei.chatreview.feature.settings.AppUpdateManager
 import app.zhiwei.chatreview.feature.settings.SettingsScreen
 import app.zhiwei.chatreview.feature.settings.UpdateLinks
+import app.zhiwei.chatreview.ui.components.ZhiweiBottomTab
 import app.zhiwei.chatreview.ui.components.ZhiweiPageTransitionContainer
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
 import app.zhiwei.chatreview.ui.theme.ZhiweiTheme
@@ -356,6 +357,14 @@ private fun ZhiweiAppHost(
         viewModel.navigateBack()
     }
 
+    val onSelectBottomTab: (ZhiweiBottomTab) -> Unit = { tab ->
+        when (tab) {
+            ZhiweiBottomTab.INTERPRET -> viewModel.selectBottomTab(ZhiweiDestination.Home)
+            ZhiweiBottomTab.CONTACTS -> viewModel.selectBottomTab(ZhiweiDestination.Contacts)
+            ZhiweiBottomTab.MINE -> viewModel.selectBottomTab(ZhiweiDestination.Settings)
+        }
+    }
+
     ZhiweiPageTransitionContainer(
         targetState = uiState.currentDestination,
         label = "zhiweiDestinationTransition",
@@ -371,9 +380,10 @@ private fun ZhiweiAppHost(
                     onDismissError = viewModel::dismissError,
                     onPickScreenshots = onPickScreenshots,
                     onSubmitPastedText = viewModel::importPastedText,
-                    onOpenContacts = { viewModel.navigateTo(ZhiweiDestination.Contacts) },
+                    onOpenContacts = { viewModel.selectBottomTab(ZhiweiDestination.Contacts) },
                     onOpenContactDetail = { cid -> viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) },
-                    onOpenSettings = { viewModel.navigateTo(ZhiweiDestination.Settings) },
+                    onOpenSettings = { viewModel.selectBottomTab(ZhiweiDestination.Settings) },
+                    onSelectBottomTab = onSelectBottomTab,
                 )
             }
 
@@ -436,6 +446,7 @@ private fun ZhiweiAppHost(
                             { viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) }
                         },
                         onStartNewReview = viewModel::returnHomeFresh,
+                        proDataMode = uiState.settings.proDataMode,
                         aiDraftConfig = uiState.aiDraftConfig,
                         aiDraftStyle = uiState.aiDraftStyle,
                         aiDraftText = uiState.aiDraftText,
@@ -444,7 +455,7 @@ private fun ZhiweiAppHost(
                         onSelectAiDraftStyle = viewModel::setAiDraftStyle,
                         onGenerateAiDraft = viewModel::generateAiReplyDraft,
                         onEditAiDraftText = viewModel::updateAiDraftText,
-                        onOpenAiSettings = { viewModel.navigateTo(ZhiweiDestination.Settings) },
+                        onOpenAiSettings = { viewModel.selectBottomTab(ZhiweiDestination.Settings) },
                         isExportingResultGif = isExportingShareGif,
                         onShareResultGif = { onShareResultGif(output, conclusion) },
                     )
@@ -460,6 +471,8 @@ private fun ZhiweiAppHost(
                     onOpenContactDetail = { cid -> viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) },
                     onOpenRecordDetail = { rec -> viewModel.navigateTo(ZhiweiDestination.HistoryRecordDetail(rec)) },
                     onCreateContact = viewModel::createContactOnly,
+                    proDataMode = uiState.settings.proDataMode,
+                    onSelectBottomTab = onSelectBottomTab,
                     onDeleteContact = { cid, removeContact ->
                         if (removeContact) {
                             viewModel.deleteContact(cid, navigateBackIfActive = false)
@@ -493,6 +506,8 @@ private fun ZhiweiAppHost(
                         onReassignRecord = { rid, targetCid, ts, memo ->
                             viewModel.reassignRecord(rid, contact.id, targetCid, ts, memo)
                         },
+                        proDataMode = uiState.settings.proDataMode,
+                        onSelectBottomTab = onSelectBottomTab,
                     )
                 }
             }
@@ -533,6 +548,7 @@ private fun ZhiweiAppHost(
                     onOpenArchiveSheet = {},
                     onOpenArchivedTrend = null,
                     onStartNewReview = {},
+                    proDataMode = uiState.settings.proDataMode,
                     isExportingResultGif = isExportingShareGif,
                     onShareResultGif = { onShareResultGif(output, conclusion) },
                     onDeleteHistoryRecord = { viewModel.deleteRecord(dest.record.id, dest.record.contactId) },
@@ -561,13 +577,15 @@ private fun ZhiweiAppHost(
                     onCancelUpdateDownload = viewModel::cancelUpdateDownload,
                     onInstallUpdateApk = viewModel::requestInstallReadyApk,
                     onDismissUpdateDialog = viewModel::dismissUpdateDialog,
+                    onSetProDataMode = viewModel::setProDataMode,
+                    onSelectBottomTab = onSelectBottomTab,
                     aiDraftConfig = uiState.aiDraftConfig,
                     onSetAiDraftEnabled = viewModel::setAiDraftEnabled,
                     onSaveAiDraftConfig = viewModel::saveAiDraftProviderConfig,
                     onClearAiDraftApiKey = viewModel::clearAiDraftApiKey,
                     contacts = uiState.contacts,
                     totalRecordCount = uiState.allRecords.size,
-                    onOpenContactsManagement = { viewModel.navigateTo(ZhiweiDestination.Contacts) },
+                    onOpenContactsManagement = { viewModel.selectBottomTab(ZhiweiDestination.Contacts) },
                     onDeleteContactHistory = { cid, removeContact ->
                         if (removeContact) {
                             viewModel.deleteContact(cid, navigateBackIfActive = false)

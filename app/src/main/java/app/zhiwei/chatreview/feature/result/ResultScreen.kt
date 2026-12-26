@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -55,6 +56,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -67,13 +70,14 @@ import androidx.compose.ui.unit.sp
 import app.zhiwei.chatreview.core.aidraft.AiDraftConfig
 import app.zhiwei.chatreview.core.aidraft.ReplyDraftStyle
 import app.zhiwei.chatreview.core.model.InferenceOutput
+import app.zhiwei.chatreview.core.model.PatternId
 import app.zhiwei.chatreview.core.model.ReviewConclusion
 import app.zhiwei.chatreview.core.model.ToneCategory
 import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
-import app.zhiwei.chatreview.ui.components.InteractionTriangleSection
+import app.zhiwei.chatreview.ui.components.ConsumerMetricProgressBar
 import app.zhiwei.chatreview.ui.components.PaperCard
 import app.zhiwei.chatreview.ui.components.SoftTagChip
-import app.zhiwei.chatreview.ui.components.TonePill
+import app.zhiwei.chatreview.ui.components.TemperatureScaleBar
 import app.zhiwei.chatreview.ui.components.ZhiweiTopBar
 import app.zhiwei.chatreview.ui.components.rememberResultEntranceState
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
@@ -95,6 +99,7 @@ fun ResultScreen(
     onOpenArchivedTrend: (() -> Unit)?,
     onStartNewReview: () -> Unit,
     modifier: Modifier = Modifier,
+    proDataMode: Boolean = false,
     initialDetailsExpanded: Boolean = false,
     aiDraftConfig: AiDraftConfig = AiDraftConfig(),
     aiDraftStyle: ReplyDraftStyle = ReplyDraftStyle.FOLLOW_STANCE,
@@ -109,16 +114,31 @@ fun ResultScreen(
     onShareResultGif: (() -> Unit)? = null,
     onDeleteHistoryRecord: (() -> Unit)? = null,
 ) {
-    var detailsExpanded by rememberSaveable { mutableStateOf(initialDetailsExpanded) }
+    var detailsExpanded by rememberSaveable(proDataMode, initialDetailsExpanded) {
+        mutableStateOf(proDataMode || initialDetailsExpanded)
+    }
     var showDeleteHistoryDialog by remember { mutableStateOf(false) }
 
     val entrance = rememberResultEntranceState(key = output)
     val animatedScore = (output.engagementScore * entrance.bloomProgress).roundToInt()
+    val targetTempPos = remember(output, conclusion.pattern) {
+        computeTemperaturePosition(output, conclusion.pattern)
+    }
+    val animatedTempPos = (0.5f + (targetTempPos - 0.5f) * entrance.bloomProgress).coerceIn(0.04f, 0.96f)
 
-    val accentColor = when (conclusion.pattern.tone) {
-        ToneCategory.POSITIVE -> ZhiweiPalette.SagePrimary
-        ToneCategory.NEUTRAL -> ZhiweiPalette.SlateSecondary
-        ToneCategory.RISK -> ZhiweiPalette.TerracottaRisk
+    val accentColor = when (conclusion.pattern) {
+        PatternId.CLEAR_BOUNDARY -> ZhiweiPalette.CoolBoundaryInk
+        else -> when (conclusion.pattern.tone) {
+            ToneCategory.POSITIVE -> ZhiweiPalette.SagePrimary
+            ToneCategory.NEUTRAL -> ZhiweiPalette.SlateSecondary
+            ToneCategory.RISK -> ZhiweiPalette.TerracottaRisk
+        }
+    }
+    val glowTint = when (conclusion.pattern) {
+        PatternId.CLEAR_BOUNDARY -> ZhiweiPalette.GlowLow
+        PatternId.WARM_CLOSING, PatternId.SARCASTIC_CONTRAST, PatternId.MILD_PULLBACK -> ZhiweiPalette.GlowWarmClosing
+        PatternId.MUTUAL_INTIMACY, PatternId.RESTRAINED_CARE, PatternId.POSITIVE_MOMENTUM -> ZhiweiPalette.GlowPositive
+        PatternId.POLITE_STEADY, PatternId.LOW_INVESTMENT -> ZhiweiPalette.GlowNeutral
     }
 
     Scaffold(
@@ -126,26 +146,32 @@ fun ResultScreen(
         containerColor = ZhiweiPalette.PaperSurface,
         topBar = {
             ZhiweiTopBar(
-                title = if (isHistorySnapshot) "历史好感度详情" else "好感度结果",
+                title = if (isHistorySnapshot) "记录详情" else "解读结果",
                 onBack = onBack,
                 trailing = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = ZhiweiPalette.OatContainer,
-                            modifier = Modifier.padding(end = if (isHistorySnapshot && onDeleteHistoryRecord != null) 2.dp else 8.dp),
-                        ) {
-                            val badge = if (conclusion.isShortDialogue) {
-                                "${output.turnCount} 轮 · 短片段参考"
-                            } else {
-                                "${output.turnCount} 轮 · 本机离线"
+                        if (onShareResultGif != null) {
+                            TextButton(
+                                onClick = onShareResultGif,
+                                enabled = !isExportingResultGif,
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            ) {
+                                if (isExportingResultGif) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(15.dp),
+                                        strokeWidth = 2.dp,
+                                        color = ZhiweiPalette.SagePrimary,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("生成中…", color = ZhiweiPalette.SagePrimary)
+                                } else {
+                                    Text(
+                                        text = "分享卡片",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = ZhiweiPalette.SagePrimary,
+                                    )
+                                }
                             }
-                            Text(
-                                text = badge,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ZhiweiPalette.WarmGraphite,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
                         }
                         if (isHistorySnapshot && onDeleteHistoryRecord != null) {
                             IconButton(
@@ -197,7 +223,7 @@ fun ResultScreen(
                                 )
                                 if (onOpenArchivedTrend != null) {
                                     Text(
-                                        text = "查看趋势 →",
+                                        text = "看冷暖变化 →",
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = ZhiweiPalette.SagePrimary,
                                     )
@@ -214,7 +240,7 @@ fun ResultScreen(
                                 border = BorderStroke(1.dp, ZhiweiPalette.InkStrongOutline),
                                 modifier = Modifier.height(48.dp),
                             ) {
-                                Text("修改对话", color = ZhiweiPalette.CharcoalInk)
+                                Text("改对话", color = ZhiweiPalette.CharcoalInk)
                             }
                             Button(
                                 onClick = if (isAlreadyArchived) onStartNewReview else onOpenArchiveSheet,
@@ -228,9 +254,9 @@ fun ResultScreen(
                                     .height(48.dp),
                             ) {
                                 val ctaText = when {
-                                    isAlreadyArchived -> "测算下一段"
-                                    !suggestedContactName.isNullOrBlank() -> "归档到「$suggestedContactName」"
-                                    else -> "归档到联系人"
+                                    isAlreadyArchived -> "解读下一段"
+                                    !suggestedContactName.isNullOrBlank() -> "记到「$suggestedContactName」名下"
+                                    else -> "记到 TA 的名下"
                                 }
                                 Text(ctaText, style = MaterialTheme.typography.labelLarge)
                             }
@@ -246,194 +272,78 @@ fun ResultScreen(
                 .padding(innerPadding)
                 .consumeWindowInsets(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 1. Hero Conclusion Card
+            // 1. First-Fold Temperature Conclusion Card (zero raw numbers on first screen)
             PaperCard(
                 containerColor = ZhiweiPalette.IvoryCard,
-                borderColor = if (conclusion.pattern.tone == ToneCategory.RISK) {
-                    ZhiweiPalette.TerracottaRisk.copy(alpha = 0.45f)
-                } else {
-                    ZhiweiPalette.InkOutline
-                },
-                cornerRadius = 18.dp,
+                borderColor = ZhiweiPalette.InkOutline,
+                cornerRadius = 20.dp,
             ) {
-                if (conclusion.pattern.tone == ToneCategory.RISK) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .background(ZhiweiPalette.TerracottaRisk),
-                    )
-                }
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(glowTint.copy(alpha = 0.65f), ZhiweiPalette.IvoryCard),
+                            ),
+                        )
+                        .padding(horizontal = 18.dp, vertical = 18.dp),
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        TonePill(text = conclusion.pattern.displayName, tone = conclusion.pattern.tone)
-                        Text(
-                            text = conclusion.statusBadge,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = accentColor,
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = conclusion.headline,
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                lineHeight = 27.sp,
-                                letterSpacing = 0.15.sp,
-                            ),
-                            color = ZhiweiPalette.CharcoalInk,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .fillMaxHeight()
-                                .background(ZhiweiPalette.InkOutline),
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        val scoreStyle = MaterialTheme.typography.displaySmall.copy(
-                            lineHeight = 40.sp,
-                            letterSpacing = (-0.5).sp,
-                        )
-                        Column(horizontalAlignment = Alignment.End) {
-                            Row(verticalAlignment = Alignment.Bottom) {
-                                Box(contentAlignment = Alignment.BottomEnd) {
-                                    // Invisible target score preserves exact width so count-up causes zero layout shift
-                                    Text(
-                                        text = "${output.engagementScore.roundToInt()}",
-                                        style = scoreStyle,
-                                        modifier = Modifier
-                                            .alpha(0f)
-                                            .clearAndSetSemantics {},
-                                    )
-                                    Text(
-                                        text = "$animatedScore",
-                                        style = scoreStyle,
-                                        color = accentColor,
-                                        modifier = Modifier.semantics {
-                                            contentDescription = "好感度指数 ${output.engagementScore.roundToInt()} 分"
-                                        },
-                                    )
-                                }
-                                Text(
-                                    text = "/100",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    color = ZhiweiPalette.StoneMuted,
-                                    modifier = Modifier.padding(bottom = 5.dp, start = 2.dp),
-                                )
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            if (output.gateApplied) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = ZhiweiPalette.TerracottaContainer,
-                                ) {
-                                    Text(
-                                        text = output.gateReason.displayLabel,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = ZhiweiPalette.OnTerracottaContainer,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = "好感度指数",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ZhiweiPalette.StoneMuted,
-                                )
-                            }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(accentColor),
+                            )
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                text = conclusion.pattern.displayName,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = accentColor,
+                            )
                         }
-                    }
-
-                    if (conclusion.shortDialogueNote != null) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = conclusion.shortDialogueNote,
-                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                            color = ZhiweiPalette.OnTerracottaContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(ZhiweiPalette.TerracottaContainer.copy(alpha = 0.7f))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    HorizontalDivider(color = ZhiweiPalette.InkOutline)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = ConclusionRuleEngine.BOUNDARY_DISCLAIMER,
-                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 17.sp),
-                        color = ZhiweiPalette.StoneMuted,
-                    )
-                }
-            }
-
-            // 2. Triangle Chart + Risk Capsules + Collapsible Detailed Signal Drawer
-            PaperCard(
-                containerColor = ZhiweiPalette.IvoryCard,
-                borderColor = ZhiweiPalette.InkOutline,
-                cornerRadius = 18.dp,
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "好感度信号分布",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = ZhiweiPalette.CharcoalInk,
-                            modifier = Modifier.weight(1f),
-                        )
                         if (conclusion.warmthDeltaBadge != null) {
                             Text(
                                 text = conclusion.warmthDeltaBadge,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                color = accentColor,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ZhiweiPalette.StoneMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
 
-                    InteractionTriangleSection(
-                        engagementScore = output.engagementScore,
-                        warmthScore = output.warmthScore,
-                        nonDefensiveScore = output.nonDefensiveScore,
-                        tone = conclusion.pattern.tone,
-                        closingLevel = conclusion.closingLevel,
-                        sarcasmLevel = conclusion.sarcasmLevel,
-                        revealProgress = entrance.bloomProgress,
-                        settlePulseProgress = entrance.settlePulseProgress,
+                    Spacer(Modifier.height(14.dp))
+
+                    Text(
+                        text = conclusion.headline,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontSize = 21.sp,
+                            lineHeight = 31.sp,
+                        ),
+                        color = ZhiweiPalette.CharcoalInk,
                     )
 
-                    if (conclusion.warmthGapWarning != null) {
-                        Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(18.dp))
+
+                    TemperatureScaleBar(
+                        positionFraction = animatedTempPos,
+                        accentColor = accentColor,
+                    )
+
+                    if (conclusion.shortDialogueNote != null) {
+                        Spacer(Modifier.height(12.dp))
                         Text(
-                            text = conclusion.warmthGapWarning,
-                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                            text = conclusion.shortDialogueNote,
+                            style = MaterialTheme.typography.bodySmall,
                             color = ZhiweiPalette.OnTerracottaContainer,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -443,104 +353,18 @@ fun ResultScreen(
                         )
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(14.dp))
                     HorizontalDivider(color = ZhiweiPalette.InkOutline)
-
-                    // Collapsible detail toggle (default collapsed per D6 Option A)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 44.dp)
-                            .clickable { detailsExpanded = !detailsExpanded }
-                            .padding(top = 8.dp, bottom = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = if (detailsExpanded) {
-                                "详细信号（已展开 · 非现实好感概率）"
-                            } else {
-                                "查看详细信号（精确小数、风险概率与模型版本）"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = ZhiweiPalette.WarmGraphite,
-                        )
-                        Text(
-                            text = if (detailsExpanded) "收起 ▲" else "展开 ▼",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = ZhiweiPalette.SagePrimary,
-                        )
-                    }
-
-                    AnimatedVisibility(
-                        visible = detailsExpanded,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut(),
-                    ) {
-                        Column(modifier = Modifier.padding(top = 12.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                DetailMetricBox(
-                                    label = if (output.gateApplied) "好感度主分（已门控）" else "好感度主分",
-                                    value = String.format(Locale.US, "%.1f / 100", output.engagementScore),
-                                    highlight = output.gateApplied,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                DetailMetricBox(
-                                    label = "表面温度",
-                                    value = String.format(Locale.US, "%.1f / 100", output.warmthScore),
-                                    highlight = false,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                DetailMetricBox(
-                                    label = "关门/边界信号",
-                                    value = String.format(
-                                        Locale.US,
-                                        "%.1f%%%s",
-                                        output.closingProb * 100f,
-                                        if (output.closingProb >= 0.50f) " (触及门控)" else "",
-                                    ),
-                                    highlight = output.closingProb >= 0.50f,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                DetailMetricBox(
-                                    label = "暗讽信号",
-                                    value = String.format(
-                                        Locale.US,
-                                        "%.1f%%%s",
-                                        output.sarcasmProb * 100f,
-                                        if (output.sarcasmProb >= 0.65f) " (触及门控)" else "",
-                                    ),
-                                    highlight = output.sarcasmProb >= 0.50f,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = String.format(
-                                    Locale.US,
-                                    "模型 %s · %d tokens · %.0f ms · 原始模型输出仅作结构参考",
-                                    output.modelVersion,
-                                    output.tokenCount,
-                                    output.inferenceMs,
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ZhiweiPalette.StoneMuted,
-                            )
-                        }
-                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = ConclusionRuleEngine.BOUNDARY_DISCLAIMER,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                        color = ZhiweiPalette.StoneMuted,
+                    )
                 }
             }
 
-            // 3. Recommended Stance Card (100% pure-rule template, zero LLM)
+            // 2. Actionable Advice Card: 接下来怎么接
             PaperCard(
                 containerColor = ZhiweiPalette.IvoryCard,
                 borderColor = ZhiweiPalette.InkOutline,
@@ -559,11 +383,11 @@ fun ResultScreen(
                     )
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "下一步建议姿态",
+                            text = "接下来怎么接",
                             style = MaterialTheme.typography.labelLarge,
                             color = accentColor,
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(8.dp))
                         Text(
                             text = conclusion.recommendedStance,
                             style = MaterialTheme.typography.bodyLarge.copy(
@@ -572,17 +396,20 @@ fun ResultScreen(
                             ),
                             color = ZhiweiPalette.CharcoalInk,
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "· 避坑提醒：${conclusion.pitfallReminder}",
-                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                            text = "尽量别这样：${conclusion.pitfallReminder}",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 13.sp,
+                                lineHeight = 20.sp,
+                            ),
                             color = ZhiweiPalette.WarmGraphite,
                         )
                     }
                 }
             }
 
-            // 3.5 Optional BYOK AI Reply Draft Card (strictly hidden when default OFF)
+            // 2.5 Optional BYOK AI Reply Draft Card (hidden when default OFF)
             if (aiDraftConfig.enabled && !isHistorySnapshot) {
                 AiReplyDraftCard(
                     config = aiDraftConfig,
@@ -597,26 +424,29 @@ fun ResultScreen(
                 )
             }
 
-            // 4. Deterministic Objective Observations
+            // 3. Natural Dialogue Observations: 对话里的小细节
             if (conclusion.observations.isNotEmpty()) {
                 PaperCard(
                     containerColor = ZhiweiPalette.LinenLow,
                     borderColor = ZhiweiPalette.InkOutline,
-                    cornerRadius = 14.dp,
+                    cornerRadius = 16.dp,
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Text(
-                            text = "客观对话观察",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = "对话里的小细节",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = ZhiweiPalette.CharcoalInk,
                         )
                         conclusion.observations.forEach { obs ->
                             Text(
-                                text = "• $obs",
-                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                                text = "· $obs",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 13.sp,
+                                    lineHeight = 20.sp,
+                                ),
                                 color = ZhiweiPalette.WarmGraphite,
                             )
                         }
@@ -624,35 +454,162 @@ fun ResultScreen(
                 }
             }
 
-            // 5. Privacy-safe animated GIF result card export via Android system share
-            if (onShareResultGif != null) {
-                OutlinedButton(
-                    onClick = onShareResultGif,
-                    enabled = !isExportingResultGif,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, ZhiweiPalette.SagePrimary.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                ) {
-                    if (isExportingResultGif) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = ZhiweiPalette.SagePrimary,
-                        )
-                        Spacer(Modifier.width(8.dp))
+            // 4. Second Layer: Collapsible Data Details (default collapsed unless proDataMode)
+            PaperCard(
+                containerColor = ZhiweiPalette.IvoryCard,
+                borderColor = ZhiweiPalette.InkOutline,
+                cornerRadius = 18.dp,
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 44.dp)
+                            .clickable { detailsExpanded = !detailsExpanded },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
                         Text(
-                            text = "正在生成结果动图（GIF）…",
+                            text = if (detailsExpanded) "数据明细" else "想看具体分值？查看数据明细",
+                            style = if (detailsExpanded) {
+                                MaterialTheme.typography.titleMedium
+                            } else {
+                                MaterialTheme.typography.bodyMedium
+                            },
+                            color = if (detailsExpanded) ZhiweiPalette.CharcoalInk else ZhiweiPalette.WarmGraphite,
+                        )
+                        Text(
+                            text = if (detailsExpanded) "收起 ⌃" else "展开 ⌄",
                             style = MaterialTheme.typography.labelLarge,
                             color = ZhiweiPalette.SagePrimary,
                         )
-                    } else {
-                        Text(
-                            text = "导出结果动图（GIF）并分享",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = ZhiweiPalette.SagePrimary,
-                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = detailsExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            HorizontalDivider(color = ZhiweiPalette.InkOutline)
+
+                            // Overall Reference Score
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "综合参考分",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = ZhiweiPalette.WarmGraphite,
+                                    )
+                                    if (proDataMode && output.gateApplied) {
+                                        Text(
+                                            text = output.gateReason.displayLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ZhiweiPalette.TerracottaRisk,
+                                        )
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.Bottom) {
+                                    val scoreStyle = MaterialTheme.typography.displaySmall.copy(
+                                        fontSize = 32.sp,
+                                        lineHeight = 36.sp,
+                                    )
+                                    Box(contentAlignment = Alignment.BottomEnd) {
+                                        Text(
+                                            text = "${output.engagementScore.roundToInt()}",
+                                            style = scoreStyle,
+                                            modifier = Modifier
+                                                .alpha(0f)
+                                                .clearAndSetSemantics {},
+                                        )
+                                        Text(
+                                            text = "$animatedScore",
+                                            style = scoreStyle,
+                                            color = accentColor,
+                                            modifier = Modifier.semantics {
+                                                contentDescription = "综合参考分 ${output.engagementScore.roundToInt()} 分"
+                                            },
+                                        )
+                                    }
+                                    Text(
+                                        text = " / 100",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = ZhiweiPalette.StoneMuted,
+                                        modifier = Modifier.padding(bottom = 4.dp),
+                                    )
+                                }
+                            }
+
+                            // 4 Human-Readable Progress Bars (replacing obscure radar triangle)
+                            val engInt = output.engagementScore.roundToInt()
+                            val warmInt = output.warmthScore.roundToInt()
+                            val closePct = (output.closingProb * 100f).roundToInt()
+                            val sarcPct = (output.sarcasmProb * 100f).roundToInt()
+
+                            ConsumerMetricProgressBar(
+                                label = "接话热情",
+                                levelText = scoreLevelLabel(output.engagementScore),
+                                valueText = "$engInt",
+                                progress = (output.engagementScore / 100f) * entrance.bloomProgress,
+                                barColor = ZhiweiPalette.SagePrimary,
+                                valueColor = if (engInt >= 60) ZhiweiPalette.SagePrimary else ZhiweiPalette.WarmGraphite,
+                            )
+                            ConsumerMetricProgressBar(
+                                label = "字面客气",
+                                levelText = scoreLevelLabel(output.warmthScore),
+                                valueText = "$warmInt",
+                                progress = (output.warmthScore / 100f) * entrance.bloomProgress,
+                                barColor = if (output.warmthScore - output.engagementScore >= 18f) {
+                                    ZhiweiPalette.TerracottaRisk
+                                } else {
+                                    ZhiweiPalette.SlateSecondary
+                                },
+                                valueColor = if (output.warmthScore - output.engagementScore >= 18f) {
+                                    ZhiweiPalette.TerracottaRisk
+                                } else {
+                                    ZhiweiPalette.WarmGraphite
+                                },
+                            )
+                            ConsumerMetricProgressBar(
+                                label = "想结束话题倾向",
+                                levelText = conclusion.closingLevel.label,
+                                valueText = "$closePct%",
+                                progress = output.closingProb * entrance.bloomProgress,
+                                barColor = if (output.closingProb >= 0.45f) ZhiweiPalette.TerracottaRisk else ZhiweiPalette.SlateSecondary,
+                                valueColor = if (output.closingProb >= 0.45f) ZhiweiPalette.TerracottaRisk else ZhiweiPalette.WarmGraphite,
+                            )
+                            ConsumerMetricProgressBar(
+                                label = "话里有话倾向",
+                                levelText = conclusion.sarcasmLevel.label,
+                                valueText = "$sarcPct%",
+                                progress = output.sarcasmProb * entrance.bloomProgress,
+                                barColor = if (output.sarcasmProb >= 0.45f) ZhiweiPalette.TerracottaRisk else ZhiweiPalette.SlateSecondary,
+                                valueColor = if (output.sarcasmProb >= 0.45f) ZhiweiPalette.TerracottaRisk else ZhiweiPalette.WarmGraphite,
+                            )
+
+                            HorizontalDivider(color = ZhiweiPalette.InkOutline)
+                            Text(
+                                text = if (proDataMode) {
+                                    String.format(
+                                        Locale.US,
+                                        "本机模型 %s · %d 轮对话 · 仅作参考，不代表对方真实心意",
+                                        output.modelVersion,
+                                        output.turnCount,
+                                    )
+                                } else {
+                                    "数值由本机模型直接算出，仅作参考。可在「我的 → 专业数据模式」设为默认展开。"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(lineHeight = 17.sp),
+                                color = ZhiweiPalette.StoneMuted,
+                            )
+                        }
                     }
                 }
             }
@@ -665,10 +622,10 @@ fun ResultScreen(
         AlertDialog(
             onDismissRequest = { showDeleteHistoryDialog = false },
             containerColor = ZhiweiPalette.IvoryCard,
-            title = { Text("删除此条历史记录？", style = MaterialTheme.typography.titleLarge) },
+            title = { Text("删除此条记录？", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Text(
-                    text = "将永久删除这条历史好感度记录（${output.engagementScore.roundToInt()} 分 · ${conclusion.pattern.displayName}），并擦除数据库空闲页，保留联系人档案。",
+                    text = "将永久删除这条记录（${conclusion.pattern.displayName}），清空后无法恢复，联系人信息会保留。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = ZhiweiPalette.WarmGraphite,
                 )
@@ -690,6 +647,26 @@ fun ResultScreen(
                 }
             },
         )
+    }
+}
+
+private fun scoreLevelLabel(score: Float): String = when {
+    score >= 70f -> "较高"
+    score >= 48f -> "中等"
+    else -> "偏低"
+}
+
+private fun computeTemperaturePosition(output: InferenceOutput, pattern: PatternId): Float {
+    return when (pattern) {
+        PatternId.CLEAR_BOUNDARY -> 0.08f
+        PatternId.LOW_INVESTMENT -> if (output.engagementScore < 30f) 0.16f else 0.28f
+        PatternId.MILD_PULLBACK -> 0.32f
+        PatternId.WARM_CLOSING -> 0.50f
+        PatternId.SARCASTIC_CONTRAST -> 0.46f
+        PatternId.POLITE_STEADY -> 0.58f
+        PatternId.RESTRAINED_CARE -> 0.74f
+        PatternId.POSITIVE_MOMENTUM -> 0.78f
+        PatternId.MUTUAL_INTIMACY -> 0.92f
     }
 }
 
@@ -732,7 +709,7 @@ private fun AiReplyDraftCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "AI 回复草稿",
+                    text = "回复灵感助手",
                     style = MaterialTheme.typography.titleMedium,
                     color = ZhiweiPalette.CharcoalInk,
                 )
@@ -741,7 +718,7 @@ private fun AiReplyDraftCard(
                     color = if (config.hasApiKey) ZhiweiPalette.CeladonContainer else ZhiweiPalette.OatContainer,
                 ) {
                     Text(
-                        text = if (config.hasApiKey) "自备 Key · 按需联网" else "尚未配置 Key",
+                        text = if (config.hasApiKey) "按需联网" else "尚未配置",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = if (config.hasApiKey) ZhiweiPalette.OnCeladonContainer else ZhiweiPalette.WarmGraphite,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -751,7 +728,7 @@ private fun AiReplyDraftCard(
 
             if (!config.hasApiKey) {
                 Text(
-                    text = "已开启 AI 回复草稿，但尚未填入自备 LLM Key；不填写也不影响本机好感度分析与归档闭环。",
+                    text = "已开启回复灵感助手，配置自定义接口后即可顺着当下氛围起草回复。",
                     style = MaterialTheme.typography.bodySmall,
                     color = ZhiweiPalette.WarmGraphite,
                 )
@@ -761,7 +738,7 @@ private fun AiReplyDraftCard(
                     border = BorderStroke(1.dp, ZhiweiPalette.SagePrimary.copy(alpha = 0.55f)),
                     modifier = Modifier.height(48.dp),
                 ) {
-                    Text("去设置填入自备 Key", color = ZhiweiPalette.SagePrimary)
+                    Text("去「我的」配置", color = ZhiweiPalette.SagePrimary)
                 }
             } else {
                 Row(
@@ -797,7 +774,7 @@ private fun AiReplyDraftCard(
                             onClick = onOpenSettings,
                             modifier = Modifier.align(Alignment.End),
                         ) {
-                            Text("检查 Key 与模型设置", color = ZhiweiPalette.OnTerracottaContainer)
+                            Text("检查接口配置", color = ZhiweiPalette.OnTerracottaContainer)
                         }
                     }
                 }
@@ -806,9 +783,9 @@ private fun AiReplyDraftCard(
                     OutlinedTextField(
                         value = draftText,
                         onValueChange = onEditDraft,
-                        label = { Text("回复草稿（可自由编辑）") },
+                        label = { Text("参考回复（可直接修改）") },
                         minLines = 2,
-                        maxLines = 6,
+                        maxLines = 5,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -836,9 +813,12 @@ private fun AiReplyDraftCard(
                                 color = ZhiweiPalette.OnSagePrimary,
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("生成草稿中…")
+                            Text("正在起草…", style = MaterialTheme.typography.labelLarge)
                         } else {
-                            Text(if (draftText.isEmpty()) "生成回复草稿" else "重新生成")
+                            Text(
+                                text = if (draftText.isEmpty()) "帮我想一句回复" else "换一句试试",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
                         }
                     }
                     if (draftText.isNotEmpty()) {
@@ -848,52 +828,17 @@ private fun AiReplyDraftCard(
                                 copiedNotice = true
                             },
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, ZhiweiPalette.InkStrongOutline),
+                            border = BorderStroke(1.dp, ZhiweiPalette.SagePrimary.copy(alpha = 0.55f)),
                             modifier = Modifier.height(48.dp),
                         ) {
                             Text(
-                                text = if (copiedNotice) "已复制" else "复制草稿",
-                                color = if (copiedNotice) ZhiweiPalette.SagePrimary else ZhiweiPalette.CharcoalInk,
+                                text = if (copiedNotice) "已复制 ✓" else "复制草稿",
+                                color = ZhiweiPalette.SagePrimary,
                             )
                         }
                     }
                 }
-
-                Text(
-                    text = "点击后将当前对话片段与建议姿态发往 ${config.providerPreset.displayName}（${config.modelName}），不含联系人备注名。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ZhiweiPalette.StoneMuted,
-                )
             }
-        }
-    }
-}
-
-@Composable
-private fun DetailMetricBox(
-    label: String,
-    value: String,
-    highlight: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
-        color = ZhiweiPalette.LinenLow.copy(alpha = 0.7f),
-        border = BorderStroke(1.dp, ZhiweiPalette.InkOutline),
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = ZhiweiPalette.WarmGraphite,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = if (highlight) ZhiweiPalette.TerracottaRisk else ZhiweiPalette.CharcoalInk,
-            )
         }
     }
 }

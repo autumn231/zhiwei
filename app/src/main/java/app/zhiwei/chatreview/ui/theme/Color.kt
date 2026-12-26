@@ -61,4 +61,11 @@ object ZhiweiPalette {
     val BandPositive = Color(0xFFEBF2EE)
     val BandNeutral = Color(0xFFF3EFE6)
     val BandLow = Color(0xFFF1E7DD)
+
+    // Consumer temperature glow tints & low-temperature ink
+    val GlowPositive = Color(0xFFE4EFEA)          // 青瓷浅晕
+    val GlowNeutral = Color(0xFFE8ECEE)           // 浅雾灰
+    val GlowWarmClosing = Color(0xFFF6E8DA)       // 暖杏浅晕
+    val GlowLow = Color(0xFFEDE7E1)               // 浅砂底
+    val CoolBoundaryInk = Color(0xFF6E5E58)       // 哑光黛灰
 }

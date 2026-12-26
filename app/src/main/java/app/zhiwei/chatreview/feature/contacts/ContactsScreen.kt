@@ -10,18 +10,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -63,12 +68,14 @@ import app.zhiwei.chatreview.ui.components.InitialAvatar
 import app.zhiwei.chatreview.ui.components.MiniSparkline
 import app.zhiwei.chatreview.ui.components.PaperCard
 import app.zhiwei.chatreview.ui.components.SoftTagChip
+import app.zhiwei.chatreview.ui.components.ZhiweiBottomNavBar
+import app.zhiwei.chatreview.ui.components.ZhiweiBottomTab
 import app.zhiwei.chatreview.ui.components.ZhiweiTopBar
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
+import java.util.concurrent.TimeUnit
 
 @Composable
 fun ContactsScreen(
@@ -80,10 +87,14 @@ fun ContactsScreen(
     onOpenRecordDetail: (AnalysisRecord) -> Unit,
     onCreateContact: (name: String, tag: RelationTag) -> Unit,
     modifier: Modifier = Modifier,
+    proDataMode: Boolean = false,
+    onSelectBottomTab: (ZhiweiBottomTab) -> Unit = { tab ->
+        if (tab == ZhiweiBottomTab.INTERPRET) onBack()
+    },
     onDeleteContact: (contactId: String, removeContact: Boolean) -> Unit = { _, _ -> },
     onDeleteRecord: (String) -> Unit = {},
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0=按联系人, 1=全部时间线
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0=按人看, 1=全部记录
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     var contactPendingDelete by remember { mutableStateOf<ContactSummary?>(null) }
@@ -112,9 +123,19 @@ fun ContactsScreen(
         }
     }
 
+    val nowMs = remember { System.currentTimeMillis() }
+    val sevenDaysMs = TimeUnit.DAYS.toMillis(7)
+    val thisWeekRecords = remember(filteredRecords, nowMs) {
+        filteredRecords.filter { nowMs - it.happenedAtMs <= sevenDaysMs }
+    }
+    val earlierRecords = remember(filteredRecords, nowMs) {
+        filteredRecords.filter { nowMs - it.happenedAtMs > sevenDaysMs }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = ZhiweiPalette.PaperSurface,
+        contentWindowInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout),
         topBar = {
             Column(
                 modifier = Modifier
@@ -122,8 +143,8 @@ fun ContactsScreen(
                     .background(ZhiweiPalette.PaperSurface),
             ) {
                 ZhiweiTopBar(
-                    title = "本机加密档案",
-                    onBack = onBack,
+                    title = "关系",
+                    onBack = null,
                     trailing = {
                         Surface(
                             onClick = { showCreateDialog = true },
@@ -151,7 +172,7 @@ fun ContactsScreen(
                     },
                 )
 
-                // Segmented control: 按联系人 | 全部时间线
+                // Segmented control: 按人看 | 全部记录
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -161,13 +182,13 @@ fun ContactsScreen(
                         .padding(3.dp),
                 ) {
                     SegmentTabButton(
-                        title = "按联系人 (${contacts.size})",
+                        title = "按人看",
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
                         modifier = Modifier.weight(1f),
                     )
                     SegmentTabButton(
-                        title = "全部时间线 (${allRecords.size})",
+                        title = "全部记录",
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
                         modifier = Modifier.weight(1f),
@@ -178,7 +199,7 @@ fun ContactsScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("搜索昵称、代号或曾用备注…", style = MaterialTheme.typography.bodySmall) },
+                    placeholder = { Text("搜索昵称、备注或关系…", style = MaterialTheme.typography.bodySmall) },
                     leadingIcon = {
                         Icon(Icons.Filled.Search, contentDescription = null, tint = ZhiweiPalette.StoneMuted)
                     },
@@ -194,25 +215,13 @@ fun ContactsScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                 )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "按最近更新排序 · 列表不露聊天原文",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ZhiweiPalette.StoneMuted,
-                    )
-                    Text(
-                        text = storageMode.shortLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ZhiweiPalette.StoneMuted,
-                    )
-                }
             }
+        },
+        bottomBar = {
+            ZhiweiBottomNavBar(
+                selectedTab = ZhiweiBottomTab.CONTACTS,
+                onSelectTab = onSelectBottomTab,
+            )
         },
     ) { innerPadding ->
         LazyColumn(
@@ -234,16 +243,16 @@ fun ContactsScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text(
-                                    text = if (contacts.isEmpty()) "还没有本机联系人档案" else "未找到匹配的档案",
+                                    text = if (contacts.isEmpty()) "还没有关系记录" else "没找到匹配的对象",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = ZhiweiPalette.CharcoalInk,
                                 )
                                 Spacer(Modifier.height(6.dp))
                                 Text(
                                     text = if (contacts.isEmpty()) {
-                                        "默认不自动保存任何记录。测算好感度后点「归档到联系人」，即可追踪长期好感度趋势。"
+                                        "记录默认只存在这台手机里，放心记。解读完对话后点「记到 TA 的名下」，就能追踪冷暖变化。"
                                     } else {
-                                        "试试更换关键词，或点右上角新建档案。"
+                                        "试试换个关键词，或点右上角新建。"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = ZhiweiPalette.WarmGraphite,
@@ -256,6 +265,7 @@ fun ContactsScreen(
                     items(filteredContacts, key = { it.contact.id }) { summary ->
                         ContactSummaryCard(
                             summary = summary,
+                            proDataMode = proDataMode,
                             onClick = { onOpenContactDetail(summary.contact.id) },
                             onRequestDelete = { contactPendingDelete = summary },
                         )
@@ -271,10 +281,10 @@ fun ContactsScreen(
                                     .padding(28.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                Text("暂无好感度记录", style = MaterialTheme.typography.titleMedium)
+                                Text("暂无记录", style = MaterialTheme.typography.titleMedium)
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    "在好感度结果页手动确认归档后，记录会按时间顺序出现在这里。",
+                                    "记录默认只存在这台手机里，放心记。在解读结果页保存后，会按时间出现在这里。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = ZhiweiPalette.WarmGraphite,
                                     textAlign = TextAlign.Center,
@@ -283,27 +293,49 @@ fun ContactsScreen(
                         }
                     }
                 } else {
-                    items(filteredRecords, key = { it.id }) { rec ->
-                        TimelineRecordRow(
-                            record = rec,
-                            contactName = rec.contactId?.let { contactNameById[it] } ?: "未分组",
-                            onClick = { onOpenRecordDetail(rec) },
-                            onRequestDelete = { recordPendingDelete = rec },
-                        )
+                    if (thisWeekRecords.isNotEmpty()) {
+                        item(key = "group_this_week") {
+                            Text(
+                                text = "本周",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = ZhiweiPalette.StoneMuted,
+                                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                            )
+                        }
+                        items(thisWeekRecords, key = { it.id }) { rec ->
+                            TimelineRecordRow(
+                                record = rec,
+                                contactName = rec.contactId?.let { contactNameById[it] } ?: "未分组",
+                                proDataMode = proDataMode,
+                                onClick = { onOpenRecordDetail(rec) },
+                                onRequestDelete = { recordPendingDelete = rec },
+                            )
+                        }
+                    }
+                    if (earlierRecords.isNotEmpty()) {
+                        item(key = "group_earlier") {
+                            Text(
+                                text = "更早",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = ZhiweiPalette.StoneMuted,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                            )
+                        }
+                        items(earlierRecords, key = { it.id }) { rec ->
+                            TimelineRecordRow(
+                                record = rec,
+                                contactName = rec.contactId?.let { contactNameById[it] } ?: "未分组",
+                                proDataMode = proDataMode,
+                                onClick = { onOpenRecordDetail(rec) },
+                                onRequestDelete = { recordPendingDelete = rec },
+                            )
+                        }
                     }
                 }
             }
 
-            item(key = "vault_footer") {
-                Text(
-                    text = "SQLCipher AES-256 整库加密 · 不申请系统通讯录权限",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ZhiweiPalette.StoneMuted,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 14.dp),
-                )
+            item(key = "bottom_spacer") {
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
@@ -317,19 +349,19 @@ fun ContactsScreen(
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
             containerColor = ZhiweiPalette.IvoryCard,
-            title = { Text("新建联系人档案", style = MaterialTheme.typography.titleLarge) },
+            title = { Text("新建关系对象", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Column(modifier = Modifier.imePadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
-                        label = { Text("昵称或代号（不要求真名）") },
+                        label = { Text("昵称或代号（不用填真名）") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     if (dupExists) {
                         Text(
-                            text = "已有同名档案，允许共存；建议加标签或括号备注区分。",
+                            text = "已有同名对象，可以共存；建议加标签或括号区分。",
                             style = MaterialTheme.typography.labelSmall,
                             color = ZhiweiPalette.TerracottaRisk,
                         )
@@ -375,7 +407,7 @@ fun ContactsScreen(
             containerColor = ZhiweiPalette.IvoryCard,
             title = {
                 Text(
-                    text = "按联系人删除「${pendingContact.contact.displayName}」？",
+                    text = "删除「${pendingContact.contact.displayName}」的记录？",
                     style = MaterialTheme.typography.titleLarge,
                 )
             },
@@ -383,9 +415,9 @@ fun ContactsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = if (pendingContact.recordCount > 0) {
-                            "该联系人名下共有 ${pendingContact.recordCount} 条加密历史记录。删除后将立即执行数据库空闲页擦除，不可恢复。"
+                            "名下共有 ${pendingContact.recordCount} 条记录，删除后无法恢复。"
                         } else {
-                            "将永久删除「${pendingContact.contact.displayName}」的空白联系人档案，不可恢复。"
+                            "将删除「${pendingContact.contact.displayName}」，删除后无法恢复。"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = ZhiweiPalette.WarmGraphite,
@@ -400,7 +432,7 @@ fun ContactsScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = "仅清空该联系人 ${pendingContact.recordCount} 条记录（保留档案）",
+                                text = "只清空 ${pendingContact.recordCount} 条记录（保留对象）",
                                 color = ZhiweiPalette.CinnabarError,
                             )
                         }
@@ -415,7 +447,7 @@ fun ContactsScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ZhiweiPalette.CinnabarError),
                 ) {
-                    Text(if (pendingContact.recordCount > 0) "删除联系人及全部记录" else "删除联系人档案")
+                    Text(if (pendingContact.recordCount > 0) "删除对象及全部记录" else "确认删除")
                 }
             },
             dismissButton = {
@@ -435,10 +467,10 @@ fun ContactsScreen(
         AlertDialog(
             onDismissRequest = { recordPendingDelete = null },
             containerColor = ZhiweiPalette.IvoryCard,
-            title = { Text("删除该条历史记录？", style = MaterialTheme.typography.titleLarge) },
+            title = { Text("删除该条记录？", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Text(
-                    text = "将永久删除「$cname」在 $dateText 的记录（${pendingRecord.engagementScore.roundToInt()} 分 · ${pendingRecord.patternId.displayName}），并擦除数据库空闲页，保留联系人档案。",
+                    text = "将永久删除「$cname」在 $dateText 的记录（${pendingRecord.patternId.displayName}），删除后无法恢复。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = ZhiweiPalette.WarmGraphite,
                 )
@@ -491,24 +523,28 @@ private fun SegmentTabButton(
 @Composable
 private fun ContactSummaryCard(
     summary: ContactSummary,
+    proDataMode: Boolean,
     onClick: () -> Unit,
     onRequestDelete: () -> Unit,
 ) {
     val latest = summary.latestRecord
-    val accent = when (latest?.patternId?.tone) {
-        ToneCategory.RISK -> ZhiweiPalette.TerracottaRisk
-        ToneCategory.POSITIVE -> ZhiweiPalette.SagePrimary
+    val delta = summary.latestDelta
+    val accent = when {
+        latest == null -> ZhiweiPalette.StoneMuted
+        latest.patternId.tone == ToneCategory.RISK -> ZhiweiPalette.TerracottaRisk
+        delta != null && delta >= 3 -> ZhiweiPalette.SagePrimary
+        latest.patternId.tone == ToneCategory.POSITIVE -> ZhiweiPalette.SagePrimary
         else -> ZhiweiPalette.SlateSecondary
     }
-    val dateFmt = remember { SimpleDateFormat("MM/dd", Locale.US) }
-    val dateStr = latest?.let { dateFmt.format(Date(it.happenedAtMs)) } ?: "新建"
-    val delta = summary.latestDelta
-    val deltaStr = when {
-        delta == null -> null
-        delta > 0 -> "↗+$delta"
-        delta < 0 -> "↘$delta"
-        else -> "→0"
+    val trendTag = when {
+        latest == null -> "待记录"
+        latest.patternId.tone == ToneCategory.RISK -> "有点客套"
+        delta != null && delta >= 3 -> "在升温"
+        delta != null && delta <= -4 -> "有点凉"
+        latest.patternId.tone == ToneCategory.POSITIVE -> "氛围不错"
+        else -> "平稳"
     }
+    val relativeStr = latest?.let { formatRelativeDaysLabel(it.happenedAtMs) } ?: "刚新建"
 
     PaperCard(
         containerColor = ZhiweiPalette.IvoryCard,
@@ -545,9 +581,15 @@ private fun ContactSummaryCard(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "${summary.recordCount} 次测算 · $dateStr",
+                    text = if (latest != null) {
+                        "$relativeStr · ${latest.patternId.displayName}"
+                    } else {
+                        "还没有解读记录"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = ZhiweiPalette.StoneMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -556,35 +598,34 @@ private fun ContactSummaryCard(
                     scores = summary.recentScores,
                     accentColor = accent,
                     modifier = Modifier
-                        .width(52.dp)
-                        .height(28.dp)
+                        .width(44.dp)
+                        .height(24.dp)
                         .padding(horizontal = 4.dp),
                 )
             }
 
             Column(horizontalAlignment = Alignment.End) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(accent),
+                    )
+                    Spacer(Modifier.width(5.dp))
                     Text(
-                        text = latest?.engagementScore?.roundToInt()?.toString() ?: "—",
-                        style = MaterialTheme.typography.headlineSmall,
+                        text = trendTag,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = accent,
                     )
-                    if (deltaStr != null) {
-                        Spacer(Modifier.width(2.dp))
-                        Text(
-                            text = deltaStr,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = if ((delta ?: 0) < 0) ZhiweiPalette.TerracottaRisk else ZhiweiPalette.SagePrimary,
-                        )
-                    }
                 }
-                Text(
-                    text = latest?.patternId?.displayName ?: "待记录",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ZhiweiPalette.WarmGraphite,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (proDataMode && latest != null) {
+                    Text(
+                        text = "${Math.round(latest.engagementScore)} 分",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = ZhiweiPalette.StoneMuted,
+                    )
+                }
             }
 
             IconButton(
@@ -606,19 +647,15 @@ private fun ContactSummaryCard(
 private fun TimelineRecordRow(
     record: AnalysisRecord,
     contactName: String,
+    proDataMode: Boolean,
     onClick: () -> Unit,
     onRequestDelete: () -> Unit,
 ) {
     val dateFmt = remember { SimpleDateFormat("MM/dd", Locale.US) }
-    val scoreBg = when (record.patternId.tone) {
-        ToneCategory.POSITIVE -> ZhiweiPalette.CeladonContainer
-        ToneCategory.RISK -> ZhiweiPalette.TerracottaContainer
-        ToneCategory.NEUTRAL -> ZhiweiPalette.SlateContainer
-    }
-    val scoreFg = when (record.patternId.tone) {
-        ToneCategory.POSITIVE -> ZhiweiPalette.OnCeladonContainer
-        ToneCategory.RISK -> ZhiweiPalette.OnTerracottaContainer
-        ToneCategory.NEUTRAL -> ZhiweiPalette.OnSlateContainer
+    val dotColor = when (record.patternId.tone) {
+        ToneCategory.POSITIVE -> ZhiweiPalette.SagePrimary
+        ToneCategory.RISK -> ZhiweiPalette.TerracottaRisk
+        ToneCategory.NEUTRAL -> ZhiweiPalette.SlateSecondary
     }
 
     PaperCard(
@@ -635,17 +672,10 @@ private fun TimelineRecordRow(
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(scoreBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "${record.engagementScore.roundToInt()}",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = scoreFg,
-                )
-            }
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -660,17 +690,33 @@ private fun TimelineRecordRow(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = record.patternId.displayName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scoreFg,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = dotColor,
                     )
+                    if (proDataMode) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "${Math.round(record.engagementScore)}分",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = ZhiweiPalette.StoneMuted,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    text = "${dateFmt.format(Date(record.happenedAtMs))} · ${record.turnCount} 轮${if (record.isShortDialogue) " · 短片段" else ""}",
+                    text = record.memo?.takeIf { it.isNotBlank() }
+                        ?: "${dateFmt.format(Date(record.happenedAtMs))}${if (record.isShortDialogue) " · 短片段" else ""}",
                     style = MaterialTheme.typography.labelSmall,
                     color = ZhiweiPalette.StoneMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+            Text(
+                text = dateFmt.format(Date(record.happenedAtMs)),
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = ZhiweiPalette.StoneMuted,
+            )
             IconButton(
                 onClick = onRequestDelete,
                 modifier = Modifier.size(48.dp),
@@ -683,5 +729,15 @@ private fun TimelineRecordRow(
                 )
             }
         }
+    }
+}
+
+private fun formatRelativeDaysLabel(timestampMs: Long): String {
+    val diffDays = TimeUnit.MILLISECONDS.toDays((System.currentTimeMillis() - timestampMs).coerceAtLeast(0L))
+    return when {
+        diffDays <= 0L -> "今天聊过"
+        diffDays == 1L -> "昨天聊过"
+        diffDays <= 14L -> "${diffDays}天前聊过"
+        else -> SimpleDateFormat("MM/dd", Locale.US).format(Date(timestampMs))
     }
 }

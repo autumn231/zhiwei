@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,13 +42,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +63,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zhiwei.chatreview.core.model.ToneCategory
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
+import app.zhiwei.chatreview.ui.theme.ZhiweiSerifFont
+import kotlin.math.roundToInt
 
 /**
  * Optional override for system reduced-motion detection (primarily for deterministic UI tests
@@ -83,27 +93,255 @@ fun ZhiweiBrandBadge(
             .background(ZhiweiPalette.SagePrimary),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.size(size * 0.62f)) {
-            val w = this.size.width
-            val h = this.size.height
-            val path = Path().apply {
-                moveTo(w * 0.16f, h * 0.84f)
-                cubicTo(w * 0.16f, h * 0.36f, w * 0.40f, h * 0.16f, w * 0.84f, h * 0.16f)
-                cubicTo(w * 0.84f, h * 0.62f, w * 0.62f, h * 0.84f, w * 0.16f, h * 0.84f)
-                close()
+        Text(
+            text = "微",
+            fontFamily = ZhiweiSerifFont,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (size.value * 0.54f).sp,
+            color = ZhiweiPalette.OnSagePrimary,
+        )
+    }
+}
+
+enum class ZhiweiBottomTab(val label: String) {
+    INTERPRET("解读"),
+    CONTACTS("关系"),
+    MINE("我的"),
+}
+
+@Composable
+fun ZhiweiBottomNavBar(
+    selectedTab: ZhiweiBottomTab,
+    onSelectTab: (ZhiweiBottomTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = ZhiweiPalette.IvoryCard,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = ZhiweiPalette.InkOutline, thickness = 1.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ZhiweiBottomTab.entries.forEach { tab ->
+                    val isSelected = tab == selectedTab
+                    val tint = if (isSelected) ZhiweiPalette.SagePrimary else ZhiweiPalette.StoneMuted
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 52.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .semantics {
+                                selected = isSelected
+                                role = Role.Tab
+                            }
+                            .clickable { onSelectTab(tab) }
+                            .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        BottomTabIcon(tab = tab, tint = tint, selected = isSelected)
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            color = tint,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
-            drawPath(
-                path = path,
-                color = ZhiweiPalette.OnSagePrimary,
-                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        }
+    }
+}
+
+@Composable
+private fun BottomTabIcon(
+    tab: ZhiweiBottomTab,
+    tint: Color,
+    selected: Boolean,
+) {
+    val strokeW = if (selected) 2.0f else 1.6f
+    Canvas(modifier = Modifier.size(22.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = strokeW.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (tab) {
+            ZhiweiBottomTab.INTERPRET -> {
+                val bubble = Path().apply {
+                    moveTo(w * 0.16f, h * 0.18f)
+                    lineTo(w * 0.84f, h * 0.18f)
+                    lineTo(w * 0.84f, h * 0.68f)
+                    lineTo(w * 0.44f, h * 0.68f)
+                    lineTo(w * 0.24f, h * 0.85f)
+                    lineTo(w * 0.24f, h * 0.68f)
+                    lineTo(w * 0.16f, h * 0.68f)
+                    close()
+                }
+                drawPath(bubble, color = tint, style = stroke)
+            }
+            ZhiweiBottomTab.CONTACTS -> {
+                drawCircle(color = tint, radius = w * 0.14f, center = Offset(w * 0.36f, h * 0.34f), style = stroke)
+                val arc1 = Path().apply {
+                    moveTo(w * 0.12f, h * 0.80f)
+                    cubicTo(w * 0.14f, h * 0.58f, w * 0.58f, h * 0.58f, w * 0.60f, h * 0.80f)
+                }
+                drawPath(arc1, color = tint, style = stroke)
+                drawCircle(color = tint, radius = w * 0.12f, center = Offset(w * 0.68f, h * 0.38f), style = stroke)
+                val arc2 = Path().apply {
+                    moveTo(w * 0.62f, h * 0.60f)
+                    cubicTo(w * 0.74f, h * 0.60f, w * 0.86f, h * 0.66f, w * 0.88f, h * 0.80f)
+                }
+                drawPath(arc2, color = tint, style = stroke)
+            }
+            ZhiweiBottomTab.MINE -> {
+                drawCircle(color = tint, radius = w * 0.16f, center = Offset(w * 0.50f, h * 0.32f), style = stroke)
+                val body = Path().apply {
+                    moveTo(w * 0.18f, h * 0.82f)
+                    cubicTo(w * 0.20f, h * 0.58f, w * 0.80f, h * 0.58f, w * 0.82f, h * 0.82f)
+                }
+                drawPath(body, color = tint, style = stroke)
+            }
+        }
+    }
+}
+
+@Composable
+fun TemperatureScaleBar(
+    positionFraction: Float,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val stops = listOf("偏凉", "平淡", "客套", "温和", "融洽")
+    val clamped = positionFraction.coerceIn(0.04f, 0.96f)
+    val activeStopIndex = (clamped * (stops.size - 1)).roundToInt().coerceIn(0, stops.lastIndex)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = "聊天温度刻度：${stops[activeStopIndex]}" },
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(22.dp),
+        ) {
+            val trackH = 7.dp.toPx()
+            val trackY = (size.height - trackH) / 2f
+            val padX = 9.dp.toPx()
+            val trackW = (size.width - padX * 2).coerceAtLeast(1f)
+            val gradient = Brush.horizontalGradient(
+                colors = listOf(
+                    Color(0xFF8E847C),
+                    Color(0xFFA0ABB0),
+                    Color(0xFFC9844E),
+                    Color(0xFF6B9486),
+                    ZhiweiPalette.SagePrimary,
+                ),
+                startX = padX,
+                endX = padX + trackW,
             )
-            drawLine(
-                color = ZhiweiPalette.OnSagePrimary,
-                start = Offset(w * 0.16f, h * 0.84f),
-                end = Offset(w * 0.58f, h * 0.42f),
-                strokeWidth = 2.dp.toPx(),
-                cap = StrokeCap.Round,
+            drawRoundRect(
+                brush = gradient,
+                topLeft = Offset(padX, trackY),
+                size = Size(trackW, trackH),
+                cornerRadius = CornerRadius(trackH / 2f),
             )
+            val thumbX = padX + trackW * clamped
+            val thumbY = size.height / 2f
+            drawCircle(
+                color = ZhiweiPalette.IvoryCard,
+                radius = 8.dp.toPx(),
+                center = Offset(thumbX, thumbY),
+            )
+            drawCircle(
+                color = accentColor,
+                radius = 8.dp.toPx(),
+                center = Offset(thumbX, thumbY),
+                style = Stroke(width = 3.dp.toPx()),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            stops.forEachIndexed { idx, label ->
+                val isActive = idx == activeStopIndex
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 12.sp,
+                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = if (isActive) accentColor else ZhiweiPalette.StoneMuted,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ConsumerMetricProgressBar(
+    label: String,
+    levelText: String,
+    valueText: String,
+    progress: Float,
+    barColor: Color,
+    valueColor: Color = ZhiweiPalette.WarmGraphite,
+    modifier: Modifier = Modifier,
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = ZhiweiPalette.CharcoalInk,
+            )
+            Text(
+                text = "$levelText · $valueText",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = valueColor,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp),
+        ) {
+            val r = CornerRadius(size.height / 2f)
+            drawRoundRect(
+                color = ZhiweiPalette.LinenLow,
+                topLeft = Offset.Zero,
+                size = size,
+                cornerRadius = r,
+            )
+            val fillW = (size.width * clamped).coerceAtLeast(if (clamped > 0f) size.height else 0f)
+            if (fillW > 0f) {
+                drawRoundRect(
+                    color = barColor,
+                    topLeft = Offset.Zero,
+                    size = Size(fillW, size.height),
+                    cornerRadius = r,
+                )
+            }
         }
     }
 }

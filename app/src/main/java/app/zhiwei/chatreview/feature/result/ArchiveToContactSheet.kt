@@ -179,9 +179,9 @@ fun ArchiveToContactContent(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("归档到联系人档案", style = MaterialTheme.typography.headlineSmall, color = ZhiweiPalette.CharcoalInk)
+                Text("记到 TA 的名下", style = MaterialTheme.typography.headlineSmall, color = ZhiweiPalette.CharcoalInk)
                 Text(
-                    text = "手动确认后才会写入本机加密库",
+                    text = "只存在这台手机里，手动确认后才会保存",
                     style = MaterialTheme.typography.bodySmall,
                     color = ZhiweiPalette.StoneMuted,
                 )
@@ -414,7 +414,7 @@ fun ArchiveToContactContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = if (saveTextL2) "指标 + 加密对话文本（L2）" else "默认仅存分数与形态指标（L1）",
+                        text = if (saveTextL2) "同时保存对话原文" else "默认只留冷暖记录",
                         style = MaterialTheme.typography.labelLarge,
                         color = ZhiweiPalette.CharcoalInk,
                     )
@@ -427,7 +427,7 @@ fun ArchiveToContactContent(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "不保存截图原图、不上传云端；所有档案均经 SQLCipher AES-256 本机加密，随时可单删或一键清空。",
+                    text = "不保存截图原图、不上传云端；所有记录均加密存在本机，随时可单删或一键清空。",
                     style = MaterialTheme.typography.labelSmall,
                     color = ZhiweiPalette.WarmGraphite,
                 )
@@ -493,7 +493,7 @@ fun ArchiveToContactContent(
                 .height(50.dp),
         ) {
             Text(
-                text = if (targetDisplayName.isNotEmpty()) "✓ 确认归档到「$targetDisplayName」" else "请选择或输入联系人",
+                text = if (targetDisplayName.isNotEmpty()) "✓ 确认记到「$targetDisplayName」名下" else "请选择或输入对象名称",
                 style = MaterialTheme.typography.labelLarge,
             )
         }

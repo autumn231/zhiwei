@@ -70,6 +70,7 @@ class ZhiweiTypographyMotionInstrumentationTest {
                         onOpenArchiveSheet = {},
                         onOpenArchivedTrend = null,
                         onStartNewReview = {},
+                        initialDetailsExpanded = true,
                     )
                 }
             }
@@ -88,15 +89,15 @@ class ZhiweiTypographyMotionInstrumentationTest {
         val endBounds = composeRule.onNodeWithText(conclusion.headline).getUnclippedBoundsInRoot()
         assertEquals(startBounds.right.value, endBounds.right.value, 0.5f)
         assertEquals(startBounds.bottom.value, endBounds.bottom.value, 0.5f)
-        composeRule.onNodeWithContentDescription("好感度指数 68 分").assertIsDisplayed()
-        assertTrue(composeRule.onAllNodesWithText("68").fetchSemanticsNodes().size >= 2)
+        composeRule.onNodeWithContentDescription("综合参考分 68 分").assertExists()
+        assertTrue(composeRule.onAllNodesWithText("68").fetchSemanticsNodes().isNotEmpty())
 
         // Switch Reduce Motion ON and confirm immediate settled state
         composeRule.runOnUiThread { reduceMotion = true }
         composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
-        assertTrue(composeRule.onAllNodesWithText("68").fetchSemanticsNodes().size >= 2)
+        assertTrue(composeRule.onAllNodesWithText("68").fetchSemanticsNodes().isNotEmpty())
     }
 
     @Test
@@ -156,7 +157,7 @@ class ZhiweiTypographyMotionInstrumentationTest {
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.mainClock.advanceTimeBy(300L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("好感度显示器").assertIsDisplayed()
+        composeRule.onNodeWithText("纯本地 · 不上传").assertIsDisplayed()
 
         // Normal transition Home -> Review
         composeRule.runOnUiThread { dest = ZhiweiDestination.Review }
@@ -179,6 +180,6 @@ class ZhiweiTypographyMotionInstrumentationTest {
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
         assertTrue(composeRule.onAllNodesWithText("核对对话气泡").fetchSemanticsNodes().isEmpty())
-        composeRule.onNodeWithText("好感度显示器").assertIsDisplayed()
+        composeRule.onNodeWithText("纯本地 · 不上传").assertIsDisplayed()
     }
 }

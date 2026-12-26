@@ -94,17 +94,18 @@ enum class ToneCategory {
 
 enum class PatternId(
     val displayName: String,
+    val shortTrendLabel: String,
     val tone: ToneCategory,
 ) {
-    WARM_CLOSING("客套收尾型", ToneCategory.RISK),
-    CLEAR_BOUNDARY("明确边界型", ToneCategory.RISK),
-    SARCASTIC_CONTRAST("暗讽反差型", ToneCategory.RISK),
-    MILD_PULLBACK("轻度拉远型", ToneCategory.RISK),
-    MUTUAL_INTIMACY("双向亲密型", ToneCategory.POSITIVE),
-    RESTRAINED_CARE("克制用心型", ToneCategory.POSITIVE),
-    POSITIVE_MOMENTUM("顺势推进型", ToneCategory.POSITIVE),
-    POLITE_STEADY("礼貌平稳型", ToneCategory.NEUTRAL),
-    LOW_INVESTMENT("偏淡低投入型", ToneCategory.NEUTRAL),
+    WARM_CLOSING("客气地想结束", "客气收尾", ToneCategory.RISK),
+    CLEAR_BOUNDARY("态度很明确", "明确边界", ToneCategory.RISK),
+    SARCASTIC_CONTRAST("有点话里有话", "话里有话", ToneCategory.RISK),
+    MILD_PULLBACK("节奏放慢了", "节奏放慢", ToneCategory.RISK),
+    MUTUAL_INTIMACY("聊得很投机", "聊得投机", ToneCategory.POSITIVE),
+    RESTRAINED_CARE("话少但上心", "话少上心", ToneCategory.POSITIVE),
+    POSITIVE_MOMENTUM("氛围不错", "氛围不错", ToneCategory.POSITIVE),
+    POLITE_STEADY("礼貌日常", "礼貌日常", ToneCategory.NEUTRAL),
+    LOW_INVESTMENT("兴致不高", "兴致不高", ToneCategory.NEUTRAL),
     ;
 
     companion object {
@@ -144,13 +145,13 @@ enum class RelationTag(val label: String) {
 }
 
 enum class StorageMode(val label: String, val shortLabel: String) {
-    METRICS_ONLY("仅存分数与形态指标（L1）", "仅指标 (L1)"),
-    METRICS_AND_TEXT("指标 + 加密对话文本（L2）", "指标+密文 (L2)"),
+    METRICS_ONLY("只留冷暖记录", "只留冷暖结论"),
+    METRICS_AND_TEXT("同时保存对话原文", "含加密原文"),
 }
 
 enum class ArchivePromptMode(val label: String, val shortLabel: String) {
-    MANUAL("手动归档", "手动归档"),
-    PROMPT_AFTER_ANALYSIS("分析后弹窗提醒", "分析后提醒"),
+    MANUAL("手动记录", "手动记录"),
+    PROMPT_AFTER_ANALYSIS("看完后提醒我记下来", "看完后提醒"),
 }
 
 data class ContactProfile(

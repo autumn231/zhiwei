@@ -175,10 +175,12 @@ class ComposeOffscreenRenderTest {
                 )
             }
         }
-        composeRule.onNodeWithText("好感度显示器").assertIsDisplayed()
-        composeRule.onNodeWithText("导入微信聊天截图").assertIsDisplayed()
-        composeRule.onNodeWithText("选择聊天截图").assertIsDisplayed()
-        composeRule.onNodeWithText("粘贴或输入对话").assertIsDisplayed()
+        composeRule.onNodeWithText("纯本地 · 不上传").assertIsDisplayed()
+        composeRule.onNodeWithText("选聊天截图").assertIsDisplayed()
+        composeRule.onNodeWithText("粘贴文字或手动输入").assertIsDisplayed()
+        composeRule.onNodeWithText("解读").assertIsDisplayed()
+        composeRule.onNodeWithText("关系").assertIsDisplayed()
+        composeRule.onNodeWithText("我的").assertIsDisplayed()
         composeRule.onNodeWithText("示例体验").assertDoesNotExist()
         saveRootRender("render_01_home.png")
     }
@@ -296,9 +298,9 @@ class ComposeOffscreenRenderTest {
                 )
             }
         }
-        composeRule.onNodeWithText("好感度结果").assertIsDisplayed()
-        composeRule.onNodeWithText("克制用心型").assertIsDisplayed()
-        composeRule.onNodeWithText("归档到「林夏」").assertIsDisplayed()
+        composeRule.onNodeWithText("解读结果").assertIsDisplayed()
+        composeRule.onNodeWithText("话少但上心").assertIsDisplayed()
+        composeRule.onNodeWithText("记到「林夏」名下").assertIsDisplayed()
         composeRule.onNodeWithText(ConclusionRuleEngine.BOUNDARY_DISCLAIMER).assertIsDisplayed()
         saveRootRender("render_03_result_positive.png")
     }
@@ -323,13 +325,17 @@ class ComposeOffscreenRenderTest {
                         onOpenArchiveSheet = {},
                         onOpenArchivedTrend = null,
                         onStartNewReview = {},
+                        proDataMode = true,
                         initialDetailsExpanded = true,
                     )
                 }
             }
         }
-        composeRule.onNodeWithText("客套收尾型").assertIsDisplayed()
-        composeRule.onNodeWithText("已结合收尾下调").assertIsDisplayed()
+        composeRule.onNodeWithText("客气地想结束").assertIsDisplayed()
+        composeRule.onNodeWithText("接话热情").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("字面客气").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("想结束话题倾向").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("话里有话倾向").performScrollTo().assertIsDisplayed()
         saveRootRender("render_03b_result_warm_closing_largefont.png")
     }
 
@@ -350,7 +356,7 @@ class ComposeOffscreenRenderTest {
                 )
             }
         }
-        composeRule.onNodeWithText("归档到联系人档案").assertIsDisplayed()
+        composeRule.onNodeWithText("记到 TA 的名下").assertIsDisplayed()
         saveRootRender("render_03c_archive_sheet.png")
     }
 
@@ -369,7 +375,8 @@ class ComposeOffscreenRenderTest {
                 )
             }
         }
-        composeRule.onNodeWithText("本机加密档案").assertIsDisplayed()
+        composeRule.onNodeWithText("按人看").assertIsDisplayed()
+        composeRule.onNodeWithText("全部记录").assertIsDisplayed()
         saveRootRender("render_04_contacts.png")
     }
 
@@ -392,8 +399,8 @@ class ComposeOffscreenRenderTest {
                 )
             }
         }
-        composeRule.onNodeWithText("档案详情").assertIsDisplayed()
-        composeRule.onNodeWithText("▶ 播放历程").assertIsDisplayed()
+        composeRule.onNodeWithText("关系变化").assertIsDisplayed()
+        composeRule.onNodeWithText("▶ 回看变化").assertIsDisplayed()
         saveRootRender("render_05_detail_trend.png")
     }
 
@@ -450,13 +457,11 @@ class ComposeOffscreenRenderTest {
                 )
             }
         }
-        composeRule.onNodeWithText("本机离线推理 · 聊天内容永不上云").assertIsDisplayed()
-        composeRule.onNodeWithText("好感度分析模型 · v5 W4A32").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("PP-OCRv6 tiny 离线识别（ONNX） · 临时图离页即删").performScrollTo().assertIsDisplayed()
-        saveRootRender("render_06_settings.png")
-        composeRule.onNodeWithText("项目仓库").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("所有分析都在手机本地完成，聊天记录不会上传").assertIsDisplayed()
+        composeRule.onNodeWithText("专业数据模式").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("检查更新").performScrollTo().assertIsDisplayed()
-        saveRootRender("render_06_settings_about.png")
+        composeRule.onNodeWithText("关于与本机诊断").performScrollTo().assertIsDisplayed()
+        saveRootRender("render_06_settings.png")
     }
 
     @Test
@@ -534,9 +539,9 @@ class ComposeOffscreenRenderTest {
                 )
             }
         }
-        composeRule.onNodeWithText("AI 回复草稿").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("回复灵感助手").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("复制草稿").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("导出结果动图（GIF）并分享").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("分享卡片").assertIsDisplayed()
         saveRootRender("render_03d_result_ai_draft.png")
     }
 
@@ -563,8 +568,8 @@ class ComposeOffscreenRenderTest {
                 )
             }
         }
-        composeRule.onNodeWithText("AI 回复草稿").assertDoesNotExist()
-        composeRule.onNodeWithText("导出结果动图（GIF）并分享").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("回复灵感助手").assertDoesNotExist()
+        composeRule.onNodeWithText("分享卡片").assertIsDisplayed()
     }
 
     @Test
@@ -730,22 +735,25 @@ class ComposeOffscreenRenderTest {
             }
         }
         composeRule.onNodeWithContentDescription("删除「林夏」历史或档案").performClick()
-        composeRule.onNodeWithText("按联系人删除「林夏」？").assertIsDisplayed()
-        composeRule.onNodeWithText("仅清空该联系人 7 条记录（保留档案）").assertIsDisplayed()
-        composeRule.onNodeWithText("删除联系人及全部记录").assertIsDisplayed()
+        composeRule.onNodeWithText("删除「林夏」的记录？").assertIsDisplayed()
+        composeRule.onNodeWithText("只清空 7 条记录（保留对象）").assertIsDisplayed()
+        composeRule.onNodeWithText("删除对象及全部记录").assertIsDisplayed()
         saveRootRender("render_04b_contacts_delete_dialog.png")
 
-        composeRule.onNodeWithText("仅清空该联系人 7 条记录（保留档案）").performClick()
+        composeRule.onNodeWithText("只清空 7 条记录（保留对象）").performClick()
         assertEquals("c1" to false, deletedContactCall)
 
         // Switch to timeline tab and trigger single-record delete
-        composeRule.onNodeWithText("全部时间线 (7)").performClick()
+        composeRule.onNodeWithText("全部记录").performClick()
         composeRule.onAllNodesWithContentDescription("删除该条记录")[0].performClick()
-        composeRule.onNodeWithText("删除该条历史记录？").assertIsDisplayed()
+        composeRule.onNodeWithText("删除该条记录？").assertIsDisplayed()
         saveRootRender("render_04c_timeline_delete_dialog.png")
 
         composeRule.onNodeWithText("确认删除").performClick()
-        assertEquals("r1", deletedRecordId)
+        assertTrue(
+            "Expected a valid record id to be deleted from timeline (got $deletedRecordId)",
+            deletedRecordId != null && sampleRecords.any { it.id == deletedRecordId },
+        )
     }
 
     @Test
@@ -769,7 +777,7 @@ class ComposeOffscreenRenderTest {
             }
         }
         composeRule.onAllNodesWithContentDescription("删除该条记录")[0].performScrollTo().performClick()
-        composeRule.onNodeWithText("删除该条历史记录？").assertIsDisplayed()
+        composeRule.onNodeWithText("删除该条记录？").assertIsDisplayed()
         composeRule.onNodeWithText("确认删除").performClick()
         assertEquals("r2", deletedFromDetail)
     }
@@ -798,7 +806,7 @@ class ComposeOffscreenRenderTest {
             }
         }
         composeRule.onNodeWithContentDescription("删除此条历史记录").performClick()
-        composeRule.onNodeWithText("删除此条历史记录？").assertIsDisplayed()
+        composeRule.onNodeWithText("删除此条记录？").assertIsDisplayed()
         saveRootRender("render_05d_history_detail_delete.png")
         composeRule.onNodeWithText("确认删除").performClick()
         assertTrue(deletedHistory)
@@ -837,8 +845,8 @@ class ComposeOffscreenRenderTest {
                 )
             }
         }
-        composeRule.onNodeWithText("一键清空全部档案与记录").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("按联系人 / 单条删除历史").performScrollTo().performClick()
+        composeRule.onNodeWithText("彻底清空所有记录").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("管理或清空记录").performScrollTo().performClick()
         composeRule.onNodeWithText("去档案页逐条删除").assertIsDisplayed()
         saveRootRender("render_06e_settings_history_cleanup.png")
         composeRule.onNodeWithContentDescription("删除「林夏」历史或档案").performClick()

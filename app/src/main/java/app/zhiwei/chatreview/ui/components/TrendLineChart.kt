@@ -13,8 +13,10 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -57,6 +59,8 @@ fun InteractiveTrendChart(
     showMovingAverage: Boolean,
     revealProgress: Float,
     useRelativeDays: Boolean = false,
+    showNumericAxis: Boolean = false,
+    showKeyNodeLabels: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val textMeasurer = rememberTextMeasurer()
@@ -125,9 +129,9 @@ fun InteractiveTrendChart(
                 .height(206.dp)
                 .padding(top = 4.dp),
         ) {
-            val leftPad = 30.dp.toPx()
-            val rightPad = 14.dp.toPx()
-            val topPad = 10.dp.toPx()
+            val leftPad = if (showNumericAxis) 30.dp.toPx() else 6.dp.toPx()
+            val rightPad = if (showNumericAxis) 14.dp.toPx() else 6.dp.toPx()
+            val topPad = 12.dp.toPx()
             val bottomPad = 28.dp.toPx()
 
             val plotLeft = leftPad
@@ -143,38 +147,65 @@ fun InteractiveTrendChart(
             // 3 subtle horizontal semantic reference bands
             val y60 = yFor(60f)
             val y45 = yFor(45f)
-            drawRect(ZhiweiPalette.BandPositive, Offset(plotLeft, plotTop), Size(plotW, y60 - plotTop))
-            drawRect(ZhiweiPalette.BandNeutral, Offset(plotLeft, y60), Size(plotW, y45 - y60))
-            drawRect(ZhiweiPalette.BandLow, Offset(plotLeft, y45), Size(plotW, plotBottom - y45))
-
-            val axisStyle = TextStyle(
-                color = ZhiweiPalette.StoneMuted,
-                fontSize = 10.5.sp,
-                fontFeatureSettings = "tnum",
+            val bandGap = if (showNumericAxis) 0f else 3.dp.toPx()
+            val bandRadius = if (showNumericAxis) CornerRadius.Zero else CornerRadius(10.dp.toPx())
+            drawRoundRect(
+                ZhiweiPalette.BandPositive,
+                Offset(plotLeft, plotTop),
+                Size(plotW, (y60 - plotTop - bandGap).coerceAtLeast(1f)),
+                cornerRadius = bandRadius,
             )
-            val m60 = textMeasurer.measure("60", axisStyle)
-            val m45 = textMeasurer.measure("45", axisStyle)
-            drawText(m60, topLeft = Offset((plotLeft - m60.size.width - 6.dp.toPx()).coerceAtLeast(2.dp.toPx()), y60 - m60.size.height / 2f))
-            drawText(m45, topLeft = Offset((plotLeft - m45.size.width - 6.dp.toPx()).coerceAtLeast(2.dp.toPx()), y45 - m45.size.height / 2f))
+            drawRoundRect(
+                ZhiweiPalette.BandNeutral,
+                Offset(plotLeft, y60),
+                Size(plotW, (y45 - y60 - bandGap).coerceAtLeast(1f)),
+                cornerRadius = bandRadius,
+            )
+            drawRoundRect(
+                ZhiweiPalette.BandLow,
+                Offset(plotLeft, y45),
+                Size(plotW, (plotBottom - y45).coerceAtLeast(1f)),
+                cornerRadius = bandRadius,
+            )
 
             val bandLabelStyle = TextStyle(
                 color = ZhiweiPalette.StoneMuted.copy(alpha = 0.9f),
                 fontSize = 10.sp,
             )
-            val mPos = textMeasurer.measure("积极 60+", bandLabelStyle)
-            val mMid = textMeasurer.measure("平稳", bandLabelStyle)
-            val mLow = textMeasurer.measure("偏淡", bandLabelStyle)
-            drawText(mPos, topLeft = Offset(plotLeft + 6.dp.toPx(), plotTop + 5.dp.toPx()))
-            // Place right-side band labels clear of the rightmost node's vertical cursor guide (at plotRight - 10dp)
-            drawText(mMid, topLeft = Offset(plotRight - mMid.size.width - 18.dp.toPx(), (y60 + y45) / 2f - mMid.size.height / 2f))
-            drawText(mLow, topLeft = Offset(plotRight - mLow.size.width - 18.dp.toPx(), plotBottom - mLow.size.height - 5.dp.toPx()))
+            if (showNumericAxis) {
+                val axisStyle = TextStyle(
+                    color = ZhiweiPalette.StoneMuted,
+                    fontSize = 10.5.sp,
+                    fontFeatureSettings = "tnum",
+                )
+                val m60 = textMeasurer.measure("60", axisStyle)
+                val m45 = textMeasurer.measure("45", axisStyle)
+                drawText(m60, topLeft = Offset((plotLeft - m60.size.width - 6.dp.toPx()).coerceAtLeast(2.dp.toPx()), y60 - m60.size.height / 2f))
+                drawText(m45, topLeft = Offset((plotLeft - m45.size.width - 6.dp.toPx()).coerceAtLeast(2.dp.toPx()), y45 - m45.size.height / 2f))
+
+                val mPos = textMeasurer.measure("积极 60+", bandLabelStyle)
+                val mMid = textMeasurer.measure("平稳", bandLabelStyle)
+                val mLow = textMeasurer.measure("偏淡", bandLabelStyle)
+                drawText(mPos, topLeft = Offset(plotLeft + 6.dp.toPx(), plotTop + 5.dp.toPx()))
+                drawText(mMid, topLeft = Offset(plotRight - mMid.size.width - 18.dp.toPx(), (y60 + y45) / 2f - mMid.size.height / 2f))
+                drawText(mLow, topLeft = Offset(plotRight - mLow.size.width - 18.dp.toPx(), plotBottom - mLow.size.height - 5.dp.toPx()))
+            } else {
+                val mPos = textMeasurer.measure("热络", bandLabelStyle)
+                val mMid = textMeasurer.measure("平稳", bandLabelStyle)
+                val mLow = textMeasurer.measure("偏凉", bandLabelStyle)
+                drawText(mPos, topLeft = Offset(plotLeft + 10.dp.toPx(), (plotTop + y60) / 2f - mPos.size.height / 2f))
+                drawText(mMid, topLeft = Offset(plotLeft + 10.dp.toPx(), (y60 + y45) / 2f - mMid.size.height / 2f))
+                drawText(mLow, topLeft = Offset(plotLeft + 10.dp.toPx(), (y45 + plotBottom) / 2f - mLow.size.height / 2f))
+            }
 
             if (recordsAscending.isEmpty()) return@Canvas
 
             val n = recordsAscending.size
+            val curveLeft = if (showNumericAxis) plotLeft + 10.dp.toPx() else plotLeft + 36.dp.toPx()
+            val curveRight = plotRight - 16.dp.toPx()
             val xs = FloatArray(n) { i ->
-                if (n == 1) (plotLeft + plotRight) / 2f
-                else plotLeft + 10.dp.toPx() + i.toFloat() / (n - 1) * (plotW - 20.dp.toPx())
+                if (n == 1) (curveLeft + curveRight) / 2f
+                else curveLeft + i.toFloat() / (n - 1) * (curveRight - curveLeft).coerceAtLeast(1f)
             }
 
             // Selected vertical guide line
@@ -252,7 +283,7 @@ fun InteractiveTrendChart(
                         strokeWidth = 1.8.dp.toPx(),
                         pathEffect = gapDash,
                     )
-                    if (segFrac > 0.7f) {
+                    if (showNumericAxis && segFrac > 0.7f) {
                         val gapLabel = "间隔 ${gapDays[i]} 天"
                         val measured = textMeasurer.measure(
                             gapLabel,
@@ -310,6 +341,17 @@ fun InteractiveTrendChart(
 
             // Nodes & X-axis labels
             val labelStep = maxOf(1, (n + 5) / 6)
+            val lowestRiskIdx = if (showKeyNodeLabels && n >= 3) {
+                recordsAscending.indices
+                    .filter { idx ->
+                        idx != n - 1 && (recordsAscending[idx].gateApplied ||
+                            recordsAscending[idx].closingProb >= 0.50f ||
+                            recordsAscending[idx].engagementScore < 45f)
+                    }
+                    .minByOrNull { recordsAscending[it].engagementScore }
+            } else {
+                null
+            }
             for (i in 0 until n) {
                 val rec = recordsAscending[i]
                 val x = xs[i]
@@ -344,13 +386,34 @@ fun InteractiveTrendChart(
                     if (rec.isShortDialogue) {
                         drawCircle(ZhiweiPalette.IvoryCard, 4.5.dp.toPx(), Offset(x, y))
                         drawCircle(nodeColor, 4.5.dp.toPx(), Offset(x, y), style = Stroke(2.dp.toPx()))
-                        if (n <= 9) {
+                        if (showNumericAxis && n <= 9) {
                             val tag = textMeasurer.measure("短片段", TextStyle(color = ZhiweiPalette.WarmGraphite, fontSize = 9.sp))
                             drawText(tag, topLeft = Offset((x - tag.size.width / 2f).coerceIn(plotLeft, plotRight - tag.size.width), y - 18.dp.toPx()))
                         }
                     } else {
                         drawCircle(ZhiweiPalette.IvoryCard, 5.5.dp.toPx(), Offset(x, y))
                         drawCircle(nodeColor, 3.8.dp.toPx(), Offset(x, y))
+                    }
+
+                    // Key turning point / latest node semantic labels (consumer mode)
+                    if (showKeyNodeLabels && !showNumericAxis) {
+                        if (i == n - 1) {
+                            val lbl = textMeasurer.measure(
+                                rec.patternId.shortTrendLabel,
+                                TextStyle(color = ZhiweiPalette.CharcoalInk, fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                            )
+                            val lx = (x - lbl.size.width / 2f).coerceIn(plotLeft + 4.dp.toPx(), plotRight - lbl.size.width - 4.dp.toPx())
+                            val ly = (y - lbl.size.height - 9.dp.toPx()).coerceAtLeast(plotTop + 2.dp.toPx())
+                            drawText(lbl, topLeft = Offset(lx, ly))
+                        } else if (i == lowestRiskIdx) {
+                            val lbl = textMeasurer.measure(
+                                rec.patternId.shortTrendLabel,
+                                TextStyle(color = ZhiweiPalette.TerracottaRisk, fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                            )
+                            val lx = (x - lbl.size.width / 2f).coerceIn(plotLeft + 4.dp.toPx(), plotRight - lbl.size.width - 4.dp.toPx())
+                            val ly = (y + 10.dp.toPx()).coerceAtMost(plotBottom - lbl.size.height - 2.dp.toPx())
+                            drawText(lbl, topLeft = Offset(lx, ly))
+                        }
                     }
                 }
 

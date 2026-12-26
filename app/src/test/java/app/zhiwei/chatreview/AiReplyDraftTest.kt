@@ -224,7 +224,7 @@ class AiReplyDraftTest {
             style = ReplyDraftStyle.CONCISE,
         )
 
-        assertTrue(prompt.contains("客套收尾型"))
+        assertTrue(prompt.contains("客气地想结束"))
         assertTrue(prompt.contains(conclusion.recommendedStance))
         assertTrue(prompt.contains(conclusion.pitfallReminder))
         assertTrue(prompt.contains("关门/边界"))
