@@ -5,6 +5,9 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
@@ -40,7 +43,6 @@ class PpOcrV6Engine(context: Context) : AutoCloseable {
         const val DICT_ASSET = "$ASSET_DIR/dict.txt"
 
         private const val REC_BATCH_SIZE = 6
-        private const val INTRA_OP_THREADS = 2
 
         // Det ImageNet mean/std applied to BGR channels (matches official PP-OCRv6 inference.yml)
         private const val DET_MEAN_0 = 0.485f
@@ -49,6 +51,12 @@ class PpOcrV6Engine(context: Context) : AutoCloseable {
         private const val DET_STD_0 = 0.229f
         private const val DET_STD_1 = 0.224f
         private const val DET_STD_2 = 0.225f
+        private const val DET_SCALE_0 = (1f / 255f) / DET_STD_0
+        private const val DET_SCALE_1 = (1f / 255f) / DET_STD_1
+        private const val DET_SCALE_2 = (1f / 255f) / DET_STD_2
+        private const val DET_BIAS_0 = DET_MEAN_0 / DET_STD_0
+        private const val DET_BIAS_1 = DET_MEAN_1 / DET_STD_1
+        private const val DET_BIAS_2 = DET_MEAN_2 / DET_STD_2
     }
 
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
@@ -69,12 +77,13 @@ class PpOcrV6Engine(context: Context) : AutoCloseable {
         val recFile = ensureAssetCopied(appCtx, REC_ASSET, File(modelDir, "rec.onnx"))
         dict = loadDictionary(appCtx, DICT_ASSET)
 
+        val threads = minOf(4, maxOf(2, Runtime.getRuntime().availableProcessors() / 2))
         val detOpts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(INTRA_OP_THREADS)
+            setIntraOpNumThreads(threads)
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         }
         val recOpts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(INTRA_OP_THREADS)
+            setIntraOpNumThreads(threads)
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         }
         try {
@@ -123,17 +132,16 @@ class PpOcrV6Engine(context: Context) : AutoCloseable {
         val inputData = FloatArray(3 * pixelCount)
         val plane1 = pixelCount
         val plane2 = 2 * pixelCount
-        val inv255 = 1f / 255f
 
         for (i in 0 until pixelCount) {
             val c = pixels[i]
-            val r = ((c shr 16) and 0xFF) * inv255
-            val g = ((c shr 8) and 0xFF) * inv255
-            val b = (c and 0xFF) * inv255
-            // BGR channel order
-            inputData[i] = (b - DET_MEAN_0) / DET_STD_0
-            inputData[plane1 + i] = (g - DET_MEAN_1) / DET_STD_1
-            inputData[plane2 + i] = (r - DET_MEAN_2) / DET_STD_2
+            val r = (c shr 16) and 0xFF
+            val g = (c shr 8) and 0xFF
+            val b = c and 0xFF
+            // BGR channel order using precomputed FMA constants
+            inputData[i] = b * DET_SCALE_0 - DET_BIAS_0
+            inputData[plane1 + i] = g * DET_SCALE_1 - DET_BIAS_1
+            inputData[plane2 + i] = r * DET_SCALE_2 - DET_BIAS_2
         }
 
         val shape = longArrayOf(1L, 3L, resizeH.toLong(), resizeW.toLong())
@@ -190,6 +198,10 @@ class PpOcrV6Engine(context: Context) : AutoCloseable {
         }.sortedBy { it.targetW }
 
         val recognized = ArrayList<PpOcrRecognizedLine>(jobs.size)
+        val cropPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        val srcRect = Rect()
+        val dstRect = Rect()
+        var reusableCropPixels = IntArray(0)
         var start = 0
         while (start < jobs.size) {
             val end = min(start + REC_BATCH_SIZE, jobs.size)
@@ -199,19 +211,19 @@ class PpOcrV6Engine(context: Context) : AutoCloseable {
             val planeSize = recH * batchW
             val singleImageSize = 3 * planeSize
             val batchInput = FloatArray(batchSize * singleImageSize)
+            if (reusableCropPixels.size < planeSize) {
+                reusableCropPixels = IntArray(planeSize)
+            }
 
             for (bIdx in batch.indices) {
                 val job = batch[bIdx]
                 val cb = job.cropBox
-                val rawCrop = Bitmap.createBitmap(bitmap, cb.left, cb.top, cb.width, cb.height)
-                val resizedCrop = try {
-                    Bitmap.createScaledBitmap(rawCrop, job.targetW, recH, true)
-                } finally {
-                    if (!rawCrop.isRecycled) rawCrop.recycle()
-                }
-                val cropPixels = IntArray(job.targetW * recH)
+                val resizedCrop = Bitmap.createBitmap(job.targetW, recH, Bitmap.Config.ARGB_8888)
                 try {
-                    resizedCrop.getPixels(cropPixels, 0, job.targetW, 0, 0, job.targetW, recH)
+                    srcRect.set(cb.left, cb.top, cb.right, cb.bottom)
+                    dstRect.set(0, 0, job.targetW, recH)
+                    Canvas(resizedCrop).drawBitmap(bitmap, srcRect, dstRect, cropPaint)
+                    resizedCrop.getPixels(reusableCropPixels, 0, job.targetW, 0, 0, job.targetW, recH)
                 } finally {
                     if (!resizedCrop.isRecycled) resizedCrop.recycle()
                 }
@@ -225,7 +237,7 @@ class PpOcrV6Engine(context: Context) : AutoCloseable {
                     val srcRow = y * job.targetW
                     val dstRow = y * batchW
                     for (x in 0 until job.targetW) {
-                        val c = cropPixels[srcRow + x]
+                        val c = reusableCropPixels[srcRow + x]
                         val r = ((c shr 16) and 0xFF) * inv1275 - 1f
                         val g = ((c shr 8) and 0xFF) * inv1275 - 1f
                         val b = (c and 0xFF) * inv1275 - 1f

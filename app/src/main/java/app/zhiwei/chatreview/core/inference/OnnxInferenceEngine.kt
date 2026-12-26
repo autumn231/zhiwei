@@ -37,12 +37,17 @@ class OnnxInferenceEngine(context: Context) : InferenceEngine {
         const val MODEL_ASSET = "favor-v5-w4a32.onnx"
         const val TOKENIZER_ASSET = "tokenizer.json"
         const val CONFIG_ASSET = "model-config.json"
+        private const val MODEL_CACHE_PREFS = "zhiwei_model_meta_cache"
+        private const val KEY_SHA_PREFIX = "model_sha256_prefix"
+        private const val KEY_FILE_LEN = "model_file_len"
+        private const val KEY_FILE_MTIME = "model_file_mtime"
         private val TIER_CENTERS = floatArrayOf(18f, 37f, 52f, 68.5f, 87f)
     }
 
     private val env: OrtEnvironment
     private val session: OrtSession
     private val tokenizer: WordPieceTokenizer
+    private val outputNameMap: Map<String, String>
     private val blendAlpha: Float
     private val maxLength: Int
     private val modelVersion: String
@@ -94,14 +99,27 @@ class OnnxInferenceEngine(context: Context) : InferenceEngine {
 
         val t2 = System.nanoTime()
         env = OrtEnvironment.getEnvironment()
-        val options = OrtSession.SessionOptions()
         intraOpThreads = maxOf(2, Runtime.getRuntime().availableProcessors() / 2)
-        options.setIntraOpNumThreads(intraOpThreads)
-        session = env.createSession(modelFile.absolutePath, options)
+        val options = OrtSession.SessionOptions()
+        session = try {
+            options.setIntraOpNumThreads(intraOpThreads)
+            options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            options.setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
+            env.createSession(modelFile.absolutePath, options)
+        } finally {
+            options.close()
+        }
+        outputNameMap = mapOf(
+            "engage_logit" to resolveOutputNameUncached("engage_logit"),
+            "tier_logits" to resolveOutputNameUncached("tier_logits"),
+            "closing_logit" to resolveOutputNameUncached("closing_logit"),
+            "warmth_logit" to resolveOutputNameUncached("warmth_logit"),
+            "sarcasm_logit" to resolveOutputNameUncached("sarcasm_logit"),
+        )
         sessionMs = (System.nanoTime() - t2) / 1e6
         totalInitMs = (System.nanoTime() - tAll) / 1e6
 
-        val shaPrefix = computeSha256Prefix(modelFile)
+        val shaPrefix = readOrComputeSha256Prefix(appCtx, modelFile)
         assetStatus = ModelAssetStatus(
             version = modelVersion,
             modelFileName = MODEL_ASSET,
@@ -227,7 +245,10 @@ class OnnxInferenceEngine(context: Context) : InferenceEngine {
         }
     }
 
-    private fun resolveOutputName(canonical: String): String {
+    private fun resolveOutputName(canonical: String): String =
+        outputNameMap[canonical] ?: resolveOutputNameUncached(canonical)
+
+    private fun resolveOutputNameUncached(canonical: String): String {
         val prefix = when (canonical) {
             "engage_logit" -> "engage_logit_sq_"
             "tier_logits" -> "tier_head_bias_"
@@ -255,6 +276,25 @@ class OnnxInferenceEngine(context: Context) : InferenceEngine {
             }
             out.toByteArray()
         }
+
+    private fun readOrComputeSha256Prefix(context: Context, file: File): String {
+        val fileLen = file.length()
+        val fileMtime = file.lastModified()
+        val prefs = context.getSharedPreferences(MODEL_CACHE_PREFS, Context.MODE_PRIVATE)
+        val cachedLen = prefs.getLong(KEY_FILE_LEN, -1L)
+        val cachedMtime = prefs.getLong(KEY_FILE_MTIME, -1L)
+        val cachedSha = prefs.getString(KEY_SHA_PREFIX, null)
+        if (cachedLen == fileLen && cachedMtime == fileMtime && !cachedSha.isNullOrEmpty()) {
+            return cachedSha
+        }
+        val computed = computeSha256Prefix(file)
+        prefs.edit()
+            .putLong(KEY_FILE_LEN, fileLen)
+            .putLong(KEY_FILE_MTIME, fileMtime)
+            .putString(KEY_SHA_PREFIX, computed)
+            .apply()
+        return computed
+    }
 
     private fun computeSha256Prefix(file: File): String {
         val md = MessageDigest.getInstance("SHA-256")

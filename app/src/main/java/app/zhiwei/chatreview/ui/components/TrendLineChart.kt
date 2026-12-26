@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -50,6 +51,12 @@ import kotlin.math.roundToInt
  * - Optional warmth dashed overlay & optional 3-point moving average (>=5 records)
  * - Tap/scrub cursor + animated playback progress (0f..1f)
  */
+private val GuideDashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))
+private val WarmthDashEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 7f))
+private val MovingAvgDashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 6f))
+private val GapDashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+private val RiskHaloDashEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f))
+
 @Composable
 fun InteractiveTrendChart(
     recordsAscending: List<AnalysisRecord>,
@@ -65,6 +72,7 @@ fun InteractiveTrendChart(
 ) {
     val textMeasurer = rememberTextMeasurer()
     val dateFormat = remember { SimpleDateFormat("MM/dd", Locale.US) }
+    val reusablePath = remember { Path() }
     var chartWidthPx by remember { mutableFloatStateOf(1f) }
 
     val firstTs = recordsAscending.firstOrNull()?.happenedAtMs ?: 0L
@@ -215,7 +223,7 @@ fun InteractiveTrendChart(
                 start = Offset(xs[clampedSel], plotTop),
                 end = Offset(xs[clampedSel], plotBottom),
                 strokeWidth = 1.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)),
+                pathEffect = GuideDashEffect,
             )
 
             // Visible segment cutoff based on revealProgress (0..1)
@@ -223,7 +231,6 @@ fun InteractiveTrendChart(
 
             // Optional warmth dashed line
             if (showWarmth && n >= 2) {
-                val warmthDash = PathEffect.dashPathEffect(floatArrayOf(9f, 7f))
                 for (i in 1 until n) {
                     if (i - 1 >= maxRevealPos) break
                     val segFrac = (maxRevealPos - (i - 1)).coerceIn(0f, 1f)
@@ -236,7 +243,7 @@ fun InteractiveTrendChart(
                         start = Offset(x0, y0),
                         end = Offset(x1, y1),
                         strokeWidth = 1.6.dp.toPx(),
-                        pathEffect = warmthDash,
+                        pathEffect = WarmthDashEffect,
                     )
                 }
                 for (i in 0 until n) {
@@ -249,22 +256,22 @@ fun InteractiveTrendChart(
 
             // Optional 3-point moving average line
             if (showMovingAverage && movingAvg.size == n && n >= 5) {
-                val maPath = Path()
+                reusablePath.rewind()
                 for (i in 0 until n) {
                     if (i.toFloat() > maxRevealPos + 0.01f) break
                     val x = xs[i]
                     val y = yFor(movingAvg[i])
-                    if (i == 0) maPath.moveTo(x, y) else maPath.lineTo(x, y)
+                    if (i == 0) reusablePath.moveTo(x, y) else reusablePath.lineTo(x, y)
                 }
                 drawPath(
-                    path = maPath,
+                    path = reusablePath,
                     color = ZhiweiPalette.SlateSecondary.copy(alpha = 0.55f),
-                    style = Stroke(width = 1.8.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 6f))),
+                    style = Stroke(width = 1.8.dp.toPx(), pathEffect = MovingAvgDashEffect),
                 )
             }
 
             // Engagement main monotone curve (horizontal-tangent Hermite / Bezier guarantees zero overshoot)
-            val gapDash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+            val mainCurveStroke = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
             for (i in 1 until n) {
                 if (i - 1 >= maxRevealPos) break
                 val segFrac = (maxRevealPos - (i - 1)).coerceIn(0f, 1f)
@@ -281,7 +288,7 @@ fun InteractiveTrendChart(
                         start = Offset(x0, y0),
                         end = Offset(tx, ty),
                         strokeWidth = 1.8.dp.toPx(),
-                        pathEffect = gapDash,
+                        pathEffect = GapDashEffect,
                     )
                     if (showNumericAxis && segFrac > 0.7f) {
                         val gapLabel = "间隔 ${gapDays[i]} 天"
@@ -299,7 +306,7 @@ fun InteractiveTrendChart(
                             color = ZhiweiPalette.OatContainer,
                             topLeft = Offset(clampedX - measured.size.width / 2f - 5.dp.toPx(), midY - 2.dp.toPx()),
                             size = Size(measured.size.width + 10.dp.toPx(), measured.size.height + 4.dp.toPx()),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()),
+                            cornerRadius = CornerRadius(10.dp.toPx()),
                         )
                         drawText(
                             measured,
@@ -307,35 +314,23 @@ fun InteractiveTrendChart(
                         )
                     }
                 } else {
-                    val segColor = if (recordsAscending[i].gateApplied || recordsAscending[i].engagementScore < 45f) {
-                        ZhiweiPalette.SagePrimary
-                    } else {
-                        ZhiweiPalette.SagePrimary
-                    }
+                    reusablePath.rewind()
+                    reusablePath.moveTo(x0, y0)
+                    val midX = (x0 + x1) / 2f
                     if (segFrac >= 0.999f) {
-                        val midX = (x0 + x1) / 2f
-                        val path = Path().apply {
-                            moveTo(x0, y0)
-                            cubicTo(midX, y0, midX, y1, x1, y1)
-                        }
-                        drawPath(path, segColor, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
+                        reusablePath.cubicTo(midX, y0, midX, y1, x1, y1)
                     } else {
-                        // Partial segment interpolation along monotone cubic
-                        val path = Path().apply {
-                            moveTo(x0, y0)
-                            val steps = 12
-                            val maxT = segFrac
-                            val midX = (x0 + x1) / 2f
-                            for (s in 1..steps) {
-                                val t = maxT * s / steps
-                                val u = 1f - t
-                                val px = u * u * u * x0 + 3 * u * u * t * midX + 3 * u * t * t * midX + t * t * t * x1
-                                val py = u * u * u * y0 + 3 * u * u * t * y0 + 3 * u * t * t * y1 + t * t * t * y1
-                                lineTo(px, py)
-                            }
+                        val steps = 12
+                        val maxT = segFrac
+                        for (s in 1..steps) {
+                            val t = maxT * s / steps
+                            val u = 1f - t
+                            val px = u * u * u * x0 + 3 * u * u * t * midX + 3 * u * t * t * midX + t * t * t * x1
+                            val py = u * u * u * y0 + 3 * u * u * t * y0 + 3 * u * t * t * y1 + t * t * t * y1
+                            reusablePath.lineTo(px, py)
                         }
-                        drawPath(path, segColor, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
                     }
+                    drawPath(reusablePath, ZhiweiPalette.SagePrimary, style = mainCurveStroke)
                 }
             }
 
@@ -379,7 +374,7 @@ fun InteractiveTrendChart(
                             color = ZhiweiPalette.TerracottaRisk.copy(alpha = 0.75f),
                             radius = 8.5.dp.toPx(),
                             center = Offset(x, y),
-                            style = Stroke(width = 1.3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f))),
+                            style = Stroke(width = 1.3.dp.toPx(), pathEffect = RiskHaloDashEffect),
                         )
                     }
 
@@ -452,42 +447,48 @@ fun MiniSparkline(
     accentColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    Canvas(modifier = modifier) {
-        if (scores.isEmpty()) return@Canvas
-        val w = size.width
-        val h = size.height
-        val pad = 4.dp.toPx()
+    Box(
+        modifier = modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val pad = 4.dp.toPx()
+            val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+            var cachedPath: Path? = null
+            var lastPt = Offset.Zero
 
-        if (scores.size == 1) {
-            val cy = h / 2f
-            drawLine(
-                color = ZhiweiPalette.InkStrongOutline,
-                start = Offset(pad, cy),
-                end = Offset(w - pad, cy),
-                strokeWidth = 1.2.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)),
-            )
-            drawCircle(color = accentColor, radius = 3.5.dp.toPx(), center = Offset(w / 2f, cy))
-            return@Canvas
-        }
+            if (scores.size >= 2) {
+                val minS = minOf(scores.min(), 30f)
+                val maxS = maxOf(scores.max(), 75f)
+                val span = (maxS - minS).coerceAtLeast(15f)
+                val path = Path()
+                for (idx in scores.indices) {
+                    val x = pad + idx.toFloat() / (scores.size - 1) * (w - pad * 2)
+                    val y = h - pad - ((scores[idx] - minS) / span) * (h - pad * 2)
+                    if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    lastPt = Offset(x, y)
+                }
+                cachedPath = path
+            }
 
-        val minS = minOf(scores.min(), 30f)
-        val maxS = maxOf(scores.max(), 75f)
-        val span = (maxS - minS).coerceAtLeast(15f)
-
-        val path = Path()
-        var lastPt = Offset.Zero
-        scores.forEachIndexed { idx, s ->
-            val x = pad + idx.toFloat() / (scores.size - 1) * (w - pad * 2)
-            val y = h - pad - ((s - minS) / span) * (h - pad * 2)
-            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            lastPt = Offset(x, y)
-        }
-        drawPath(
-            path = path,
-            color = accentColor,
-            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
-        )
-        drawCircle(color = accentColor, radius = 3.dp.toPx(), center = lastPt)
-    }
+            onDrawBehind {
+                if (scores.isEmpty()) return@onDrawBehind
+                if (scores.size == 1) {
+                    val cy = h / 2f
+                    drawLine(
+                        color = ZhiweiPalette.InkStrongOutline,
+                        start = Offset(pad, cy),
+                        end = Offset(w - pad, cy),
+                        strokeWidth = 1.2.dp.toPx(),
+                        pathEffect = GuideDashEffect,
+                    )
+                    drawCircle(color = accentColor, radius = 3.5.dp.toPx(), center = Offset(w / 2f, cy))
+                    return@onDrawBehind
+                }
+                cachedPath?.let { path ->
+                    drawPath(path = path, color = accentColor, style = stroke)
+                    drawCircle(color = accentColor, radius = 3.dp.toPx(), center = lastPt)
+                }
+            }
+        },
+    )
 }

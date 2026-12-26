@@ -111,6 +111,7 @@ fun SettingsScreen(
     onOpenContactsManagement: () -> Unit = {},
     onDeleteContactHistory: (contactId: String, removeContact: Boolean) -> Unit = { _, _ -> },
     showBottomBar: Boolean = true,
+    onOpenReleasesUrl: () -> Unit = onOpenRepoUrl,
 ) {
     var showArchiveModeDialog by remember { mutableStateOf(false) }
     var showStorageModeDialog by remember { mutableStateOf(false) }
@@ -753,6 +754,7 @@ fun SettingsScreen(
                     onStartDownload = onStartUpdateDownload,
                     onCancelDownload = onCancelUpdateDownload,
                     onInstallApk = onInstallUpdateApk,
+                    onOpenReleasesInBrowser = onOpenReleasesUrl,
                 )
             },
             confirmButton = {},
@@ -1049,47 +1051,6 @@ private fun SettingRow(
 }
 
 @Composable
-private fun ModelStatusRow(
-    title: String,
-    subtitle: String,
-    badge: String,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = ZhiweiPalette.CharcoalInk,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = ZhiweiPalette.StoneMuted,
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = ZhiweiPalette.CeladonContainer,
-        ) {
-            Text(
-                text = badge,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = ZhiweiPalette.OnCeladonContainer,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            )
-        }
-    }
-}
-
-@Composable
 internal fun InAppUpdateDialogContent(
     updateState: AppUpdateUiState,
     onRetryCheck: () -> Unit,
@@ -1097,6 +1058,7 @@ internal fun InAppUpdateDialogContent(
     onCancelDownload: () -> Unit,
     onInstallApk: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenReleasesInBrowser: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -1186,6 +1148,14 @@ internal fun InAppUpdateDialogContent(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("立即下载并安装")
+                }
+                if (onOpenReleasesInBrowser != null) {
+                    OutlinedButton(
+                        onClick = onOpenReleasesInBrowser,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("前往 GitHub Releases 浏览器下载", color = ZhiweiPalette.WarmGraphite)
+                    }
                 }
             }
 
@@ -1288,6 +1258,14 @@ internal fun InAppUpdateDialogContent(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(if (retryRel != null) "重试下载" else "重新检查")
+                }
+                if (onOpenReleasesInBrowser != null) {
+                    OutlinedButton(
+                        onClick = onOpenReleasesInBrowser,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("前往 GitHub Releases 浏览器下载", color = ZhiweiPalette.WarmGraphite)
+                    }
                 }
             }
         }

@@ -19,6 +19,13 @@ class AnimatedGifEncoder(
     private var started = false
     private val pixelBuffer = IntArray(width * height)
     private val indexBuffer = ByteArray(width * height)
+    private val lzwHashKeys = IntArray(LZW_HASH_SIZE)
+    private val lzwHashVals = IntArray(LZW_HASH_SIZE)
+    private val lzwSubBlock = ByteArray(255)
+
+    private companion object {
+        const val LZW_HASH_SIZE = 8192
+    }
 
     fun start(rawOut: OutputStream) {
         val out = BufferedOutputStream(rawOut, 32 * 1024)
@@ -110,11 +117,11 @@ class AnimatedGifEncoder(
         val minCodeSize = 8
         val clearCode = 1 shl minCodeSize // 256
         val eoiCode = clearCode + 1       // 257
-        val hashSize = 8192               // Power of 2 > 4096 * 2 for fast open addressing
-        val hashMask = hashSize - 1
+        val hashMask = LZW_HASH_SIZE - 1
 
-        val hashKeys = IntArray(hashSize) { -1 }
-        val hashVals = IntArray(hashSize)
+        val hashKeys = lzwHashKeys
+        val hashVals = lzwHashVals
+        hashKeys.fill(-1)
 
         out.write(minCodeSize)
 
@@ -124,7 +131,7 @@ class AnimatedGifEncoder(
 
         var bitBuf = 0
         var bitCount = 0
-        val subBlock = ByteArray(255)
+        val subBlock = lzwSubBlock
         var subBlockLen = 0
 
         fun flushSubBlock() {

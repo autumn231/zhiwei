@@ -247,7 +247,7 @@ fun ContactDetailScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 1. Contact Stage Overview Header
-            item(key = "contact_header") {
+            item(key = "contact_header", contentType = "contact_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -289,7 +289,7 @@ fun ContactDetailScreen(
             }
 
             // 2. Temperature Flow Card
-            item(key = "trend_card") {
+            item(key = "trend_card", contentType = "trend_card") {
                 PaperCard(
                     containerColor = ZhiweiPalette.IvoryCard,
                     borderColor = ZhiweiPalette.InkOutline,
@@ -487,7 +487,7 @@ fun ContactDetailScreen(
             }
 
             // 3. History Records Timeline Header
-            item(key = "records_header") {
+            item(key = "records_header", contentType = "records_header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -508,7 +508,11 @@ fun ContactDetailScreen(
                 }
             }
 
-            itemsIndexed(recordsDesc, key = { _, rec -> rec.id }) { _, rec ->
+            itemsIndexed(
+                items = recordsDesc,
+                key = { _, rec -> rec.id },
+                contentType = { _, _ -> "history_record_row" },
+            ) { _, rec ->
                 val dotColor = when (rec.patternId.tone) {
                     ToneCategory.POSITIVE -> ZhiweiPalette.SagePrimary
                     ToneCategory.RISK -> ZhiweiPalette.TerracottaRisk

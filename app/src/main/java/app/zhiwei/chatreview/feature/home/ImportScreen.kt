@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -431,90 +432,102 @@ private fun DualBubbleIllustration() {
             )
         }
     }
-    val pathMeasure = remember { PathMeasure() }
+    Box(
+        modifier = Modifier
+            .size(width = 92.dp, height = 56.dp)
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val leftTopLeft = Offset(4.dp.toPx(), 4.dp.toPx())
+                val leftSize = Size(w * 0.56f, h * 0.54f)
+                val corner = CornerRadius(12.dp.toPx())
+                val leftStroke = Stroke(1.3.dp.toPx())
+                val line1Start = Offset(15.dp.toPx(), 15.dp.toPx())
+                val line1End = Offset(36.dp.toPx(), 15.dp.toPx())
+                val line2Start = Offset(15.dp.toPx(), 22.dp.toPx())
+                val line2End = Offset(28.dp.toPx(), 22.dp.toPx())
+                val lineStrokeW = 2.dp.toPx()
 
-    Canvas(modifier = Modifier.size(width = 92.dp, height = 56.dp)) {
-        val w = size.width
-        val h = size.height
-        // Left warm linen bubble
-        drawRoundRect(
-            color = ZhiweiPalette.LinenLow,
-            topLeft = Offset(4.dp.toPx(), 4.dp.toPx()),
-            size = Size(w * 0.56f, h * 0.54f),
-            cornerRadius = CornerRadius(12.dp.toPx()),
-        )
-        drawRoundRect(
-            color = ZhiweiPalette.InkStrongOutline,
-            topLeft = Offset(4.dp.toPx(), 4.dp.toPx()),
-            size = Size(w * 0.56f, h * 0.54f),
-            cornerRadius = CornerRadius(12.dp.toPx()),
-            style = Stroke(1.3.dp.toPx()),
-        )
-        drawLine(
-            color = ZhiweiPalette.StoneMuted,
-            start = Offset(15.dp.toPx(), 15.dp.toPx()),
-            end = Offset(36.dp.toPx(), 15.dp.toPx()),
-            strokeWidth = 2.dp.toPx(),
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = ZhiweiPalette.StoneMuted,
-            start = Offset(15.dp.toPx(), 22.dp.toPx()),
-            end = Offset(28.dp.toPx(), 22.dp.toPx()),
-            strokeWidth = 2.dp.toPx(),
-            cap = StrokeCap.Round,
-        )
+                val rx = w * 0.36f
+                val ry = h * 0.36f
+                val rw = w * 0.60f
+                val rh = h * 0.56f
+                val rightTopLeft = Offset(rx, ry)
+                val rightSize = Size(rw, rh)
+                val rightStroke = Stroke(1.5.dp.toPx())
+                val waveStroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-        // Right celadon bubble with soft temperature wave (single-pass calligraphic draw-in)
-        val rx = w * 0.36f
-        val ry = h * 0.36f
-        val rw = w * 0.60f
-        val rh = h * 0.56f
-        drawRoundRect(
-            color = ZhiweiPalette.GlowPositive,
-            topLeft = Offset(rx, ry),
-            size = Size(rw, rh),
-            cornerRadius = CornerRadius(12.dp.toPx()),
-        )
-        drawRoundRect(
-            color = ZhiweiPalette.SagePrimary,
-            topLeft = Offset(rx, ry),
-            size = Size(rw, rh),
-            cornerRadius = CornerRadius(12.dp.toPx()),
-            style = Stroke(1.5.dp.toPx()),
-        )
-        val wave = Path().apply {
-            val wy = ry + rh * 0.54f
-            moveTo(rx + rw * 0.20f, wy + 2.dp.toPx())
-            cubicTo(
-                rx + rw * 0.34f, wy - 7.dp.toPx(),
-                rx + rw * 0.46f, wy + 7.dp.toPx(),
-                rx + rw * 0.62f, wy - 2.dp.toPx(),
-            )
-            cubicTo(
-                rx + rw * 0.70f, wy - 5.dp.toPx(),
-                rx + rw * 0.76f, wy - 1.dp.toPx(),
-                rx + rw * 0.80f, wy - 2.dp.toPx(),
-            )
-        }
-        val progress = waveReveal.value.coerceIn(0f, 1f)
-        if (progress >= 0.99f) {
-            drawPath(
-                path = wave,
-                color = ZhiweiPalette.SagePrimary,
-                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-            )
-        } else if (progress > 0f) {
-            pathMeasure.setPath(wave, false)
-            val partial = Path()
-            pathMeasure.getSegment(0f, pathMeasure.length * progress, partial, true)
-            drawPath(
-                path = partial,
-                color = ZhiweiPalette.SagePrimary,
-                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-            )
-        }
-    }
+                val wave = Path().apply {
+                    val wy = ry + rh * 0.54f
+                    moveTo(rx + rw * 0.20f, wy + 2.dp.toPx())
+                    cubicTo(
+                        rx + rw * 0.34f, wy - 7.dp.toPx(),
+                        rx + rw * 0.46f, wy + 7.dp.toPx(),
+                        rx + rw * 0.62f, wy - 2.dp.toPx(),
+                    )
+                    cubicTo(
+                        rx + rw * 0.70f, wy - 5.dp.toPx(),
+                        rx + rw * 0.76f, wy - 1.dp.toPx(),
+                        rx + rw * 0.80f, wy - 2.dp.toPx(),
+                    )
+                }
+                val pathMeasure = PathMeasure().apply { setPath(wave, false) }
+                val waveLen = pathMeasure.length
+                val partial = Path()
+
+                onDrawBehind {
+                    drawRoundRect(
+                        color = ZhiweiPalette.LinenLow,
+                        topLeft = leftTopLeft,
+                        size = leftSize,
+                        cornerRadius = corner,
+                    )
+                    drawRoundRect(
+                        color = ZhiweiPalette.InkStrongOutline,
+                        topLeft = leftTopLeft,
+                        size = leftSize,
+                        cornerRadius = corner,
+                        style = leftStroke,
+                    )
+                    drawLine(
+                        color = ZhiweiPalette.StoneMuted,
+                        start = line1Start,
+                        end = line1End,
+                        strokeWidth = lineStrokeW,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = ZhiweiPalette.StoneMuted,
+                        start = line2Start,
+                        end = line2End,
+                        strokeWidth = lineStrokeW,
+                        cap = StrokeCap.Round,
+                    )
+
+                    drawRoundRect(
+                        color = ZhiweiPalette.GlowPositive,
+                        topLeft = rightTopLeft,
+                        size = rightSize,
+                        cornerRadius = corner,
+                    )
+                    drawRoundRect(
+                        color = ZhiweiPalette.SagePrimary,
+                        topLeft = rightTopLeft,
+                        size = rightSize,
+                        cornerRadius = corner,
+                        style = rightStroke,
+                    )
+                    val progress = waveReveal.value.coerceIn(0f, 1f)
+                    if (progress >= 0.99f) {
+                        drawPath(path = wave, color = ZhiweiPalette.SagePrimary, style = waveStroke)
+                    } else if (progress > 0f) {
+                        partial.rewind()
+                        pathMeasure.getSegment(0f, waveLen * progress, partial, true)
+                        drawPath(path = partial, color = ZhiweiPalette.SagePrimary, style = waveStroke)
+                    }
+                }
+            },
+    )
 }
 
 @Composable

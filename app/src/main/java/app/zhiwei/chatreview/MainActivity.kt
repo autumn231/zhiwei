@@ -441,6 +441,7 @@ private fun ZhiweiAppHost(
                             onWipeAllData = viewModel::wipeAllData,
                             onRunOnDeviceDiagnostics = viewModel::runOnDeviceDiagnostics,
                             onOpenRepoUrl = { onOpenExternalUrl(UpdateLinks.REPO_URL) },
+                            onOpenReleasesUrl = { onOpenExternalUrl(UpdateLinks.RELEASES_URL) },
                             onCheckForUpdate = viewModel::openUpdateDialogAndCheck,
                             onRetryCheckForUpdate = viewModel::checkForUpdates,
                             onStartUpdateDownload = viewModel::startUpdateDownload,

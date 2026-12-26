@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -72,7 +73,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.zhiwei.chatreview.core.model.ToneCategory
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
 import app.zhiwei.chatreview.ui.theme.ZhiweiSerifFont
 import kotlin.math.PI
@@ -129,6 +129,7 @@ fun ZhiweiBottomNavBar(
     onSelectTab: (ZhiweiBottomTab) -> Unit,
     modifier: Modifier = Modifier,
     indicatorPosition: Float? = null,
+    indicatorPositionProvider: (() -> Float)? = null,
 ) {
     val reduceMotion = rememberReduceMotion()
     val tabs = ZhiweiBottomTab.entries
@@ -137,8 +138,10 @@ fun ZhiweiBottomNavBar(
         animationSpec = if (reduceMotion) snap() else ZhiweiMotion.tabIndicatorSpring(),
         label = "bottomNavIndicatorPos",
     )
-    val effectivePos = (indicatorPosition ?: animatedFallbackPos)
-        .coerceIn(0f, tabs.lastIndex.toFloat())
+    val effectivePosProvider: () -> Float = {
+        (indicatorPositionProvider?.invoke() ?: indicatorPosition ?: animatedFallbackPos)
+            .coerceIn(0f, tabs.lastIndex.toFloat())
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -154,6 +157,7 @@ fun ZhiweiBottomNavBar(
                     .drawBehind {
                         val tabCount = tabs.size
                         if (tabCount <= 0) return@drawBehind
+                        val effectivePos = effectivePosProvider()
                         val slotWidth = size.width / tabCount
                         val centerX = slotWidth * (effectivePos + 0.5f)
                         val frac = abs(effectivePos - effectivePos.roundToInt())
@@ -174,7 +178,7 @@ fun ZhiweiBottomNavBar(
             ) {
                 tabs.forEachIndexed { index, tab ->
                     val isSelected = tab == selectedTab
-                    val continuousSelection = (1f - abs(effectivePos - index)).coerceIn(0f, 1f)
+                    val continuousSelection = (1f - abs(effectivePosProvider() - index)).coerceIn(0f, 1f)
                     val interactionSource = remember { MutableInteractionSource() }
                     val isPressed by interactionSource.collectIsPressedAsState()
 
@@ -259,58 +263,79 @@ private fun BottomTabIcon(
     val clamped = selectionProgress.coerceIn(0f, 1f)
     val strokeW = 1.6f + 0.45f * clamped
     val fillTint = tint.copy(alpha = 0.14f * clamped)
-    Canvas(modifier = Modifier.size(22.dp)) {
-        val w = size.width
-        val h = size.height
-        val stroke = Stroke(width = strokeW.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        when (tab) {
-            ZhiweiBottomTab.INTERPRET -> {
-                val bubble = Path().apply {
-                    moveTo(w * 0.16f, h * 0.18f)
-                    lineTo(w * 0.84f, h * 0.18f)
-                    lineTo(w * 0.84f, h * 0.68f)
-                    lineTo(w * 0.44f, h * 0.68f)
-                    lineTo(w * 0.24f, h * 0.85f)
-                    lineTo(w * 0.24f, h * 0.68f)
-                    lineTo(w * 0.16f, h * 0.68f)
-                    close()
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val bubblePath = if (tab == ZhiweiBottomTab.INTERPRET) {
+                    Path().apply {
+                        moveTo(w * 0.16f, h * 0.18f)
+                        lineTo(w * 0.84f, h * 0.18f)
+                        lineTo(w * 0.84f, h * 0.68f)
+                        lineTo(w * 0.44f, h * 0.68f)
+                        lineTo(w * 0.24f, h * 0.85f)
+                        lineTo(w * 0.24f, h * 0.68f)
+                        lineTo(w * 0.16f, h * 0.68f)
+                        close()
+                    }
+                } else {
+                    null
                 }
-                if (clamped > 0.02f) {
-                    drawPath(bubble, color = fillTint, style = Fill)
+                val contactsArc1 = if (tab == ZhiweiBottomTab.CONTACTS) {
+                    Path().apply {
+                        moveTo(w * 0.12f, h * 0.80f)
+                        cubicTo(w * 0.14f, h * 0.58f, w * 0.58f, h * 0.58f, w * 0.60f, h * 0.80f)
+                    }
+                } else {
+                    null
                 }
-                drawPath(bubble, color = tint, style = stroke)
-            }
-            ZhiweiBottomTab.CONTACTS -> {
-                if (clamped > 0.02f) {
-                    drawCircle(color = fillTint, radius = w * 0.14f, center = Offset(w * 0.36f, h * 0.34f))
-                    drawCircle(color = fillTint, radius = w * 0.12f, center = Offset(w * 0.68f, h * 0.38f))
+                val contactsArc2 = if (tab == ZhiweiBottomTab.CONTACTS) {
+                    Path().apply {
+                        moveTo(w * 0.62f, h * 0.60f)
+                        cubicTo(w * 0.74f, h * 0.60f, w * 0.86f, h * 0.66f, w * 0.88f, h * 0.80f)
+                    }
+                } else {
+                    null
                 }
-                drawCircle(color = tint, radius = w * 0.14f, center = Offset(w * 0.36f, h * 0.34f), style = stroke)
-                val arc1 = Path().apply {
-                    moveTo(w * 0.12f, h * 0.80f)
-                    cubicTo(w * 0.14f, h * 0.58f, w * 0.58f, h * 0.58f, w * 0.60f, h * 0.80f)
+                val mineBody = if (tab == ZhiweiBottomTab.MINE) {
+                    Path().apply {
+                        moveTo(w * 0.18f, h * 0.82f)
+                        cubicTo(w * 0.20f, h * 0.58f, w * 0.80f, h * 0.58f, w * 0.82f, h * 0.82f)
+                    }
+                } else {
+                    null
                 }
-                drawPath(arc1, color = tint, style = stroke)
-                drawCircle(color = tint, radius = w * 0.12f, center = Offset(w * 0.68f, h * 0.38f), style = stroke)
-                val arc2 = Path().apply {
-                    moveTo(w * 0.62f, h * 0.60f)
-                    cubicTo(w * 0.74f, h * 0.60f, w * 0.86f, h * 0.66f, w * 0.88f, h * 0.80f)
+                onDrawBehind {
+                    val stroke = Stroke(width = strokeW.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    when (tab) {
+                        ZhiweiBottomTab.INTERPRET -> {
+                            val p = bubblePath ?: return@onDrawBehind
+                            if (clamped > 0.02f) drawPath(p, color = fillTint, style = Fill)
+                            drawPath(p, color = tint, style = stroke)
+                        }
+                        ZhiweiBottomTab.CONTACTS -> {
+                            if (clamped > 0.02f) {
+                                drawCircle(color = fillTint, radius = w * 0.14f, center = Offset(w * 0.36f, h * 0.34f))
+                                drawCircle(color = fillTint, radius = w * 0.12f, center = Offset(w * 0.68f, h * 0.38f))
+                            }
+                            drawCircle(color = tint, radius = w * 0.14f, center = Offset(w * 0.36f, h * 0.34f), style = stroke)
+                            contactsArc1?.let { drawPath(it, color = tint, style = stroke) }
+                            drawCircle(color = tint, radius = w * 0.12f, center = Offset(w * 0.68f, h * 0.38f), style = stroke)
+                            contactsArc2?.let { drawPath(it, color = tint, style = stroke) }
+                        }
+                        ZhiweiBottomTab.MINE -> {
+                            if (clamped > 0.02f) {
+                                drawCircle(color = fillTint, radius = w * 0.16f, center = Offset(w * 0.50f, h * 0.32f))
+                            }
+                            drawCircle(color = tint, radius = w * 0.16f, center = Offset(w * 0.50f, h * 0.32f), style = stroke)
+                            mineBody?.let { drawPath(it, color = tint, style = stroke) }
+                        }
+                    }
                 }
-                drawPath(arc2, color = tint, style = stroke)
-            }
-            ZhiweiBottomTab.MINE -> {
-                if (clamped > 0.02f) {
-                    drawCircle(color = fillTint, radius = w * 0.16f, center = Offset(w * 0.50f, h * 0.32f))
-                }
-                drawCircle(color = tint, radius = w * 0.16f, center = Offset(w * 0.50f, h * 0.32f), style = stroke)
-                val body = Path().apply {
-                    moveTo(w * 0.18f, h * 0.82f)
-                    cubicTo(w * 0.20f, h * 0.58f, w * 0.80f, h * 0.58f, w * 0.82f, h * 0.82f)
-                }
-                drawPath(body, color = tint, style = stroke)
-            }
-        }
-    }
+            },
+    )
 }
 
 @Composable
@@ -330,80 +355,90 @@ fun TemperatureScaleBar(
             .fillMaxWidth()
             .semantics { contentDescription = "聊天温度刻度：${stops[activeStopIndex]}" },
     ) {
-        Canvas(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp),
-        ) {
-            val trackH = 7.dp.toPx()
-            val trackY = (size.height - trackH) / 2f
-            val padX = 11.dp.toPx()
-            val trackW = (size.width - padX * 2).coerceAtLeast(1f)
-            val gradient = Brush.horizontalGradient(
-                colors = listOf(
-                    Color(0xFF8E847C),
-                    Color(0xFFA0ABB0),
-                    Color(0xFFC9844E),
-                    Color(0xFF6B9486),
-                    ZhiweiPalette.SagePrimary,
-                ),
-                startX = padX,
-                endX = padX + trackW,
-            )
-            drawRoundRect(
-                brush = gradient,
-                topLeft = Offset(padX, trackY),
-                size = Size(trackW, trackH),
-                cornerRadius = CornerRadius(trackH / 2f),
-            )
+                .height(28.dp)
+                .drawWithCache {
+                    val trackH = 7.dp.toPx()
+                    val trackY = (size.height - trackH) / 2f
+                    val padX = 11.dp.toPx()
+                    val trackW = (size.width - padX * 2).coerceAtLeast(1f)
+                    val trackCorner = CornerRadius(trackH / 2f)
+                    val gradient = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xFF8E847C),
+                            Color(0xFFA0ABB0),
+                            Color(0xFFC9844E),
+                            Color(0xFF6B9486),
+                            ZhiweiPalette.SagePrimary,
+                        ),
+                        startX = padX,
+                        endX = padX + trackW,
+                    )
+                    val tickRadius = 1.5.dp.toPx()
+                    val haloRadius = 13.dp.toPx()
+                    val thumbRadius = 8.5.dp.toPx()
+                    val centerDotRadius = 2.6.dp.toPx()
+                    val thumbStroke = Stroke(width = 3.dp.toPx())
+                    val pulseStroke = Stroke(width = 1.5.dp.toPx())
 
-            // Subtle 5-stop optical tick markers embedded in track
-            val tickRadius = 1.5.dp.toPx()
-            for (i in 1 until stops.lastIndex) {
-                val tx = padX + trackW * (i.toFloat() / stops.lastIndex)
-                drawCircle(
-                    color = ZhiweiPalette.IvoryHighlight.copy(alpha = 0.65f),
-                    radius = tickRadius,
-                    center = Offset(tx, size.height / 2f),
-                )
-            }
+                    onDrawBehind {
+                        drawRoundRect(
+                            brush = gradient,
+                            topLeft = Offset(padX, trackY),
+                            size = Size(trackW, trackH),
+                            cornerRadius = trackCorner,
+                        )
 
-            val thumbX = padX + trackW * clamped
-            val thumbY = size.height / 2f
+                        // Subtle 5-stop optical tick markers embedded in track
+                        for (i in 1 until stops.lastIndex) {
+                            val tx = padX + trackW * (i.toFloat() / stops.lastIndex)
+                            drawCircle(
+                                color = ZhiweiPalette.IvoryHighlight.copy(alpha = 0.65f),
+                                radius = tickRadius,
+                                center = Offset(tx, size.height / 2f),
+                            )
+                        }
 
-            // Ambient soft halo glow behind thumb
-            drawCircle(
-                color = accentColor.copy(alpha = 0.16f),
-                radius = 13.dp.toPx(),
-                center = Offset(thumbX, thumbY),
-            )
-            // Subtle settle ripple ring synced with ResultEntranceState
-            if (!reduceMotion && settlePulseProgress > 0f) {
-                val pulseAlpha = ((1f - settlePulseProgress * 0.85f) * 0.42f).coerceIn(0f, 0.42f)
-                drawCircle(
-                    color = accentColor.copy(alpha = pulseAlpha),
-                    radius = (8.5f + settlePulseProgress * 7.5f).dp.toPx(),
-                    center = Offset(thumbX, thumbY),
-                    style = Stroke(width = 1.5.dp.toPx()),
-                )
-            }
-            drawCircle(
-                color = ZhiweiPalette.IvoryHighlight,
-                radius = 8.5.dp.toPx(),
-                center = Offset(thumbX, thumbY),
-            )
-            drawCircle(
-                color = accentColor,
-                radius = 8.5.dp.toPx(),
-                center = Offset(thumbX, thumbY),
-                style = Stroke(width = 3.dp.toPx()),
-            )
-            drawCircle(
-                color = accentColor,
-                radius = 2.6.dp.toPx(),
-                center = Offset(thumbX, thumbY),
-            )
-        }
+                        val thumbX = padX + trackW * clamped
+                        val thumbY = size.height / 2f
+
+                        // Ambient soft halo glow behind thumb
+                        drawCircle(
+                            color = accentColor.copy(alpha = 0.16f),
+                            radius = haloRadius,
+                            center = Offset(thumbX, thumbY),
+                        )
+                        // Subtle settle ripple ring synced with ResultEntranceState
+                        if (!reduceMotion && settlePulseProgress > 0f) {
+                            val pulseAlpha = ((1f - settlePulseProgress * 0.85f) * 0.42f).coerceIn(0f, 0.42f)
+                            drawCircle(
+                                color = accentColor.copy(alpha = pulseAlpha),
+                                radius = (8.5f + settlePulseProgress * 7.5f).dp.toPx(),
+                                center = Offset(thumbX, thumbY),
+                                style = pulseStroke,
+                            )
+                        }
+                        drawCircle(
+                            color = ZhiweiPalette.IvoryHighlight,
+                            radius = thumbRadius,
+                            center = Offset(thumbX, thumbY),
+                        )
+                        drawCircle(
+                            color = accentColor,
+                            radius = thumbRadius,
+                            center = Offset(thumbX, thumbY),
+                            style = thumbStroke,
+                        )
+                        drawCircle(
+                            color = accentColor,
+                            radius = centerDotRadius,
+                            center = Offset(thumbX, thumbY),
+                        )
+                    }
+                },
+        )
         Spacer(Modifier.height(4.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -732,42 +767,6 @@ fun InitialAvatar(
                 fontWeight = FontWeight.SemiBold,
             ),
             color = ZhiweiPalette.AvatarForegrounds[idx],
-        )
-    }
-}
-
-@Composable
-fun TonePill(
-    text: String,
-    tone: ToneCategory,
-    modifier: Modifier = Modifier,
-    leadingDot: Boolean = true,
-) {
-    val (bg, fg) = when (tone) {
-        ToneCategory.POSITIVE -> ZhiweiPalette.CeladonContainer to ZhiweiPalette.OnCeladonContainer
-        ToneCategory.NEUTRAL -> ZhiweiPalette.SlateContainer to ZhiweiPalette.OnSlateContainer
-        ToneCategory.RISK -> ZhiweiPalette.TerracottaContainer to ZhiweiPalette.OnTerracottaContainer
-    }
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(bg)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (leadingDot) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(fg),
-            )
-            Spacer(Modifier.width(6.dp))
-        }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = fg,
         )
     }
 }

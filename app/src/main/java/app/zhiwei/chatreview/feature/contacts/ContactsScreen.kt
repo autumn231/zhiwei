@@ -73,10 +73,17 @@ import app.zhiwei.chatreview.ui.components.ZhiweiBottomTab
 import app.zhiwei.chatreview.ui.components.ZhiweiSegmentedControl
 import app.zhiwei.chatreview.ui.components.ZhiweiTopBar
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+
+private val MM_DD_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MM/dd", Locale.US)
+private val YYYY_MM_DD_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
+
+private fun formatEpochMs(epochMs: Long, formatter: DateTimeFormatter): String =
+    Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(formatter)
 
 @Composable
 fun ContactsScreen(
@@ -223,7 +230,7 @@ fun ContactsScreen(
         ) {
             if (selectedTab == 0) {
                 if (filteredContacts.isEmpty()) {
-                    item(key = "empty_contacts") {
+                    item(key = "empty_contacts", contentType = "empty_state") {
                         PaperCard(containerColor = ZhiweiPalette.IvoryCard) {
                             Column(
                                 modifier = Modifier
@@ -251,7 +258,11 @@ fun ContactsScreen(
                         }
                     }
                 } else {
-                    items(filteredContacts, key = { it.contact.id }) { summary ->
+                    items(
+                        items = filteredContacts,
+                        key = { it.contact.id },
+                        contentType = { "contact_card" },
+                    ) { summary ->
                         ContactSummaryCard(
                             summary = summary,
                             proDataMode = proDataMode,
@@ -263,7 +274,7 @@ fun ContactsScreen(
                 }
             } else {
                 if (filteredRecords.isEmpty()) {
-                    item(key = "empty_timeline") {
+                    item(key = "empty_timeline", contentType = "empty_state") {
                         PaperCard(containerColor = ZhiweiPalette.IvoryCard) {
                             Column(
                                 modifier = Modifier
@@ -284,7 +295,7 @@ fun ContactsScreen(
                     }
                 } else {
                     if (thisWeekRecords.isNotEmpty()) {
-                        item(key = "group_this_week") {
+                        item(key = "group_this_week", contentType = "section_header") {
                             Text(
                                 text = "本周",
                                 style = MaterialTheme.typography.labelLarge,
@@ -292,7 +303,11 @@ fun ContactsScreen(
                                 modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
                             )
                         }
-                        items(thisWeekRecords, key = { it.id }) { rec ->
+                        items(
+                            items = thisWeekRecords,
+                            key = { it.id },
+                            contentType = { "timeline_row" },
+                        ) { rec ->
                             TimelineRecordRow(
                                 record = rec,
                                 contactName = rec.contactId?.let { contactNameById[it] } ?: "未分组",
@@ -304,7 +319,7 @@ fun ContactsScreen(
                         }
                     }
                     if (earlierRecords.isNotEmpty()) {
-                        item(key = "group_earlier") {
+                        item(key = "group_earlier", contentType = "section_header") {
                             Text(
                                 text = "更早",
                                 style = MaterialTheme.typography.labelLarge,
@@ -312,7 +327,11 @@ fun ContactsScreen(
                                 modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
                             )
                         }
-                        items(earlierRecords, key = { it.id }) { rec ->
+                        items(
+                            items = earlierRecords,
+                            key = { it.id },
+                            contentType = { "timeline_row" },
+                        ) { rec ->
                             TimelineRecordRow(
                                 record = rec,
                                 contactName = rec.contactId?.let { contactNameById[it] } ?: "未分组",
@@ -326,7 +345,7 @@ fun ContactsScreen(
                 }
             }
 
-            item(key = "bottom_spacer") {
+            item(key = "bottom_spacer", contentType = "spacer") {
                 Spacer(Modifier.height(12.dp))
             }
         }
@@ -453,7 +472,7 @@ fun ContactsScreen(
     val pendingRecord = recordPendingDelete
     if (pendingRecord != null) {
         val dateText = remember(pendingRecord.happenedAtMs) {
-            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(pendingRecord.happenedAtMs))
+            formatEpochMs(pendingRecord.happenedAtMs, YYYY_MM_DD_FORMATTER)
         }
         val cname = pendingRecord.contactId?.let { contactNameById[it] } ?: "未分组"
         AlertDialog(
@@ -621,7 +640,9 @@ private fun TimelineRecordRow(
     onRequestDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val dateFmt = remember { SimpleDateFormat("MM/dd", Locale.US) }
+    val formattedDate = remember(record.happenedAtMs) {
+        formatEpochMs(record.happenedAtMs, MM_DD_FORMATTER)
+    }
     val dotColor = when (record.patternId.tone) {
         ToneCategory.POSITIVE -> ZhiweiPalette.SagePrimary
         ToneCategory.RISK -> ZhiweiPalette.TerracottaRisk
@@ -676,7 +697,7 @@ private fun TimelineRecordRow(
                 Spacer(Modifier.height(3.dp))
                 Text(
                     text = record.memo?.takeIf { it.isNotBlank() }
-                        ?: "${dateFmt.format(Date(record.happenedAtMs))}${if (record.isShortDialogue) " · 短片段" else ""}",
+                        ?: "$formattedDate${if (record.isShortDialogue) " · 短片段" else ""}",
                     style = MaterialTheme.typography.labelSmall,
                     color = ZhiweiPalette.StoneMuted,
                     maxLines = 1,
@@ -684,7 +705,7 @@ private fun TimelineRecordRow(
                 )
             }
             Text(
-                text = dateFmt.format(Date(record.happenedAtMs)),
+                text = formattedDate,
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = ZhiweiPalette.StoneMuted,
             )
@@ -709,6 +730,6 @@ private fun formatRelativeDaysLabel(timestampMs: Long): String {
         diffDays <= 0L -> "今天聊过"
         diffDays == 1L -> "昨天聊过"
         diffDays <= 14L -> "${diffDays}天前聊过"
-        else -> SimpleDateFormat("MM/dd", Locale.US).format(Date(timestampMs))
+        else -> formatEpochMs(timestampMs, MM_DD_FORMATTER)
     }
 }

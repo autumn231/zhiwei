@@ -143,7 +143,12 @@ class WordPieceTokenizer(rawJsonBytes: ByteArray) {
             }
             if (isCjk(cp) || isPunctuation(cp, type)) {
                 flush(buffer, output)
-                wordPiece(String(Character.toChars(cp)), output)
+                val single = if (Character.isBmpCodePoint(cp)) {
+                    cp.toChar().toString()
+                } else {
+                    String(Character.toChars(cp))
+                }
+                output.add(vocab[single] ?: unkId)
             } else {
                 buffer.appendCodePoint(cp)
             }
@@ -160,19 +165,34 @@ class WordPieceTokenizer(rawJsonBytes: ByteArray) {
     }
 
     private fun wordPiece(token: String, output: MutableList<Int>) {
-        val cps = token.codePoints().toArray()
-        if (cps.size > 100) {
+        // Fast path: whole token already in vocab (common for short words & numbers)
+        if (token.length <= 100) {
+            val direct = vocab[token]
+            if (direct != null) {
+                output.add(direct)
+                return
+            }
+        }
+        val cpCount = token.codePointCount(0, token.length)
+        if (cpCount > 100) {
             output.add(unkId)
             return
         }
+        val cps = IntArray(cpCount)
+        var offset = 0
+        var cIdx = 0
+        while (offset < token.length) {
+            val cp = token.codePointAt(offset)
+            cps[cIdx++] = cp
+            offset += Character.charCount(cp)
+        }
         var start = 0
-        val subIds = mutableListOf<Int>()
+        val subIds = ArrayList<Int>(4)
         while (start < cps.size) {
             var end = cps.size
             var foundId = -1
             while (start < end) {
-                var sub = String(cps, start, end - start)
-                if (start > 0) sub = "##$sub"
+                val sub = if (start > 0) "##" + String(cps, start, end - start) else String(cps, start, end - start)
                 val candidate = vocab[sub]
                 if (candidate != null) {
                     foundId = candidate

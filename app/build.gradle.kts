@@ -12,8 +12,10 @@ android {
         applicationId = "app.zhiwei.chatreview"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.4.0"
+        versionCode = 13
+        versionName = "1.4.1"
+
+        resourceConfigurations += listOf("zh", "zh-rCN", "en")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -81,12 +83,24 @@ android {
         jvmTarget = "17"
     }
 
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
         }
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += listOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/*.version",
+                "/META-INF/version-control-info.textproto",
+                "/DebugProbesKt.bin",
+                "/kotlin-tooling-metadata.json",
+                "/**/*.kotlin_builtins",
+            )
         }
     }
 

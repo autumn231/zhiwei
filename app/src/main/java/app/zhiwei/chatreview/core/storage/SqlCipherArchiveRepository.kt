@@ -40,7 +40,7 @@ class SqlCipherArchiveRepository(
 
     companion object {
         const val DB_NAME = "zhiwei_archive_v1.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
 
         private const val TABLE_CONTACTS = "contacts"
         private const val TABLE_RECORDS = "analysis_records"
@@ -221,7 +221,7 @@ class SqlCipherArchiveRepository(
         if (!hasDatabaseOnDisk()) return@withContext
         val db = openWritableDb()
         db.delete(TABLE_RECORDS, "id = ?", arrayOf(recordId))
-        runCatching { db.execSQL("VACUUM") }
+        // PRAGMA secure_delete = ON zeroes freed cells in-place without rewriting the entire DB
         reloadLocked(db)
     }
 
@@ -527,6 +527,10 @@ class SqlCipherArchiveRepository(
         override fun onConfigure(db: SQLiteDatabase) {
             super.onConfigure(db)
             db.execSQL("PRAGMA foreign_keys = ON;")
+            db.execSQL("PRAGMA secure_delete = ON;")
+            runCatching { db.enableWriteAheadLogging() }
+            runCatching { db.execSQL("PRAGMA synchronous = NORMAL;") }
+            runCatching { db.execSQL("PRAGMA temp_store = MEMORY;") }
         }
 
         override fun onCreate(db: SQLiteDatabase) {
@@ -571,8 +575,17 @@ class SqlCipherArchiveRepository(
             db.execSQL(
                 "CREATE INDEX idx_records_contact_happened ON $TABLE_RECORDS(contact_id, happened_at_ms)",
             )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS idx_records_happened_created ON $TABLE_RECORDS(happened_at_ms DESC, created_at_ms DESC)",
+            )
         }
 
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            if (oldVersion < 2) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS idx_records_happened_created ON $TABLE_RECORDS(happened_at_ms DESC, created_at_ms DESC)",
+                )
+            }
+        }
     }
 }

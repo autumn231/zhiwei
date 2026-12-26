@@ -165,13 +165,21 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
     val uiState: StateFlow<ZhiweiUiState> = _uiState.asStateFlow()
 
     init {
-        ocrPipeline.cleanupAllImportCache()
-        appUpdateManager.cleanupStaleApks()
+        viewModelScope.launch(Dispatchers.IO) {
+            ocrPipeline.cleanupAllImportCache()
+            appUpdateManager.cleanupStaleApks()
+        }
         observeStores()
         initModelAsync()
         viewModelScope.launch {
             runCatching { archiveRepo.refresh() }
                 .onFailure { Log.w(TAG, "Initial archive refresh skipped: ${it.javaClass.simpleName}") }
+        }
+    }
+
+    private fun cleanupImportCacheAsync() {
+        viewModelScope.launch(Dispatchers.IO) {
+            ocrPipeline.cleanupAllImportCache()
         }
     }
 
@@ -248,7 +256,7 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectBottomTab(dest: ZhiweiDestination) {
         if (dest == ZhiweiDestination.Home) {
-            ocrPipeline.cleanupAllImportCache()
+            cleanupImportCacheAsync()
             _uiState.update { it.copy(backStack = listOf(ZhiweiDestination.Home), showArchiveSheet = false) }
         } else {
             _uiState.update { state ->
@@ -275,7 +283,7 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
         if (currentStack.size <= 1) return false
         val popped = currentStack.dropLast(1)
         if (popped.last() == ZhiweiDestination.Home) {
-            ocrPipeline.cleanupAllImportCache()
+            cleanupImportCacheAsync()
         }
         _uiState.update { it.copy(backStack = popped, showArchiveSheet = false) }
         return true
@@ -283,7 +291,7 @@ class ZhiweiViewModel(application: Application) : AndroidViewModel(application) 
 
     fun returnHomeFresh() {
         aiDraftJob?.cancel()
-        ocrPipeline.cleanupAllImportCache()
+        cleanupImportCacheAsync()
         _uiState.update {
             it.copy(
                 backStack = listOf(ZhiweiDestination.Home),

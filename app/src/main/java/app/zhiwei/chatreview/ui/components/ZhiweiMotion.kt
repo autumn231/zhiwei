@@ -25,7 +25,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -46,16 +46,26 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.zhiwei.chatreview.core.share.ResultShareGifRenderer
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -137,44 +147,197 @@ object ZhiweiMotion {
 }
 
 /**
- * Tactile press scale running purely in the `graphicsLayer` composite layer (zero layout pass).
+ * Tactile press scale running purely in the graphics layer via [Modifier.Node]
+ * (zero subcomposition, zero recomposition during animation).
  * Disabled controls never scale. Under Reduce Motion, snaps without spring travel.
  */
 fun Modifier.zhiweiPressScale(
     interactionSource: InteractionSource,
     enabled: Boolean = true,
     targetScale: Float = 0.96f,
-): Modifier = composed {
-    val reduceMotion = rememberReduceMotion()
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (enabled && isPressed && !reduceMotion) targetScale else 1f,
-        animationSpec = if (reduceMotion) snap() else ZhiweiMotion.tactilePressSpring(),
-        label = "zhiweiPressScale",
-    )
-    this.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
+): Modifier = this then ZhiweiPressScaleElement(
+    interactionSource = interactionSource,
+    enabled = enabled,
+    targetScale = targetScale,
+)
+
+private data class ZhiweiPressScaleElement(
+    val interactionSource: InteractionSource,
+    val enabled: Boolean,
+    val targetScale: Float,
+) : ModifierNodeElement<ZhiweiPressScaleNode>() {
+    override fun create() = ZhiweiPressScaleNode(interactionSource, enabled, targetScale)
+
+    override fun update(node: ZhiweiPressScaleNode) {
+        node.updateParams(interactionSource, enabled, targetScale)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "zhiweiPressScale"
+        properties["enabled"] = enabled
+        properties["targetScale"] = targetScale
+    }
+}
+
+private class ZhiweiPressScaleNode(
+    var interactionSource: InteractionSource,
+    var enabled: Boolean,
+    var targetScale: Float,
+) : Modifier.Node(), LayoutModifierNode, CompositionLocalConsumerModifierNode {
+
+    private val scaleAnim = Animatable(1f)
+    private var collectJob: Job? = null
+    private var isPressed = false
+
+    override fun onAttach() {
+        startCollecting()
+    }
+
+    override fun onDetach() {
+        collectJob?.cancel()
+        collectJob = null
+        isPressed = false
+    }
+
+    fun updateParams(
+        newSource: InteractionSource,
+        newEnabled: Boolean,
+        newTargetScale: Float,
+    ) {
+        val sourceChanged = interactionSource !== newSource
+        interactionSource = newSource
+        enabled = newEnabled
+        targetScale = newTargetScale
+        if (sourceChanged && isAttached) {
+            startCollecting()
+        } else if (isAttached) {
+            animateToCurrentState()
+        }
+    }
+
+    private fun startCollecting() {
+        collectJob?.cancel()
+        isPressed = false
+        collectJob = coroutineScope.launch {
+            val activePresses = mutableListOf<PressInteraction.Press>()
+            interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press -> activePresses.add(interaction)
+                    is PressInteraction.Release -> activePresses.remove(interaction.press)
+                    is PressInteraction.Cancel -> activePresses.remove(interaction.press)
+                }
+                val nowPressed = activePresses.isNotEmpty()
+                if (nowPressed != isPressed) {
+                    isPressed = nowPressed
+                    animateToCurrentState()
+                }
+            }
+        }
+    }
+
+    private fun animateToCurrentState() {
+        val reduceMotion = resolveReduceMotion()
+        val desired = if (enabled && isPressed && !reduceMotion) targetScale else 1f
+        coroutineScope.launch {
+            if (reduceMotion) {
+                scaleAnim.snapTo(desired)
+            } else {
+                scaleAnim.animateTo(desired, ZhiweiMotion.tactilePressSpring())
+            }
+        }
+    }
+
+    private fun resolveReduceMotion(): Boolean {
+        val override = currentValueOf(LocalReduceMotion)
+        if (override != null) return override
+        return runCatching { !android.animation.ValueAnimator.areAnimatorsEnabled() }.getOrDefault(false)
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val s = scaleAnim.value
+                scaleX = s
+                scaleY = s
+            }
+        }
     }
 }
 
 /**
- * Composite-only staggered entrance for secondary cards (Support / Decoration roles).
- * Uses only `graphicsLayer` alpha + subtle `translationY` so layout bounds never jitter.
+ * Composite-only staggered entrance for secondary cards (Support / Decoration roles)
+ * implemented via [Modifier.Node] (zero subcomposition, zero recomposition during reveal).
+ * Uses only layer alpha + subtle `translationY` so layout bounds never jitter.
  * Under Reduce Motion, snaps immediately to final settled state at Frame 0.
  */
 fun Modifier.zhiweiStaggerReveal(
     key: Any = Unit,
     delayMs: Int = 0,
     offsetDp: Dp = 8.dp,
-): Modifier = composed {
-    val reduceMotion = rememberReduceMotion()
-    val progress = remember(key, reduceMotion) { Animatable(if (reduceMotion) 1f else 0f) }
+): Modifier = this then ZhiweiStaggerRevealElement(
+    key = key,
+    delayMs = delayMs,
+    offsetDp = offsetDp,
+)
 
-    LaunchedEffect(key, reduceMotion) {
+private data class ZhiweiStaggerRevealElement(
+    val key: Any,
+    val delayMs: Int,
+    val offsetDp: Dp,
+) : ModifierNodeElement<ZhiweiStaggerRevealNode>() {
+    override fun create() = ZhiweiStaggerRevealNode(key, delayMs, offsetDp)
+
+    override fun update(node: ZhiweiStaggerRevealNode) {
+        node.updateParams(key, delayMs, offsetDp)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "zhiweiStaggerReveal"
+        properties["delayMs"] = delayMs
+        properties["offsetDp"] = offsetDp
+    }
+}
+
+private class ZhiweiStaggerRevealNode(
+    var revealKey: Any,
+    var delayMs: Int,
+    var offsetDp: Dp,
+) : Modifier.Node(), LayoutModifierNode, CompositionLocalConsumerModifierNode {
+
+    private val progress = Animatable(1f)
+    private var revealJob: Job? = null
+
+    override fun onAttach() {
+        launchReveal()
+    }
+
+    override fun onDetach() {
+        revealJob?.cancel()
+        revealJob = null
+    }
+
+    fun updateParams(newKey: Any, newDelayMs: Int, newOffsetDp: Dp) {
+        val keyChanged = revealKey != newKey
+        revealKey = newKey
+        delayMs = newDelayMs
+        offsetDp = newOffsetDp
+        if (keyChanged && isAttached) {
+            launchReveal()
+        }
+    }
+
+    private fun launchReveal() {
+        revealJob?.cancel()
+        val reduceMotion = resolveReduceMotion()
         if (reduceMotion) {
-            progress.snapTo(1f)
-        } else {
+            revealJob = coroutineScope.launch { progress.snapTo(1f) }
+            return
+        }
+        revealJob = coroutineScope.launch {
             progress.snapTo(0f)
             if (delayMs > 0) delay(delayMs.toLong())
             progress.animateTo(
@@ -187,11 +350,25 @@ fun Modifier.zhiweiStaggerReveal(
         }
     }
 
-    val offsetPx = with(LocalDensity.current) { offsetDp.toPx() }
-    this.graphicsLayer {
-        val p = progress.value.coerceIn(0f, 1f)
-        alpha = p
-        translationY = (1f - p) * offsetPx
+    private fun resolveReduceMotion(): Boolean {
+        val override = currentValueOf(LocalReduceMotion)
+        if (override != null) return override
+        return runCatching { !android.animation.ValueAnimator.areAnimatorsEnabled() }.getOrDefault(false)
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        val offsetPx = offsetDp.toPx()
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val p = progress.value.coerceIn(0f, 1f)
+                alpha = p
+                translationY = (1f - p) * offsetPx
+            }
+        }
     }
 }
 
@@ -503,11 +680,15 @@ fun ZhiweiTopLevelTabsHost(
             }
     }
 
-    val continuousIndicatorPos = if (reduceMotion) {
-        targetIndex.toFloat()
-    } else {
-        (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-            .coerceIn(0f, tabs.lastIndex.toFloat())
+    val indicatorPositionProvider: () -> Float = remember(pagerState, reduceMotion, targetIndex) {
+        {
+            if (reduceMotion) {
+                targetIndex.toFloat()
+            } else {
+                (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                    .coerceIn(0f, tabs.lastIndex.toFloat())
+            }
+        }
     }
 
     val flingBehavior = PagerDefaults.flingBehavior(
@@ -528,7 +709,7 @@ fun ZhiweiTopLevelTabsHost(
             ZhiweiBottomNavBar(
                 selectedTab = selectedTab,
                 onSelectTab = onSelectTab,
-                indicatorPosition = continuousIndicatorPos,
+                indicatorPositionProvider = indicatorPositionProvider,
             )
         },
     ) { innerPadding ->

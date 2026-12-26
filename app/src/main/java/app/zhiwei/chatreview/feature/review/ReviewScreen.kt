@@ -354,7 +354,7 @@ fun ReviewScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (pendingSpeakerCandidates.isNotEmpty()) {
-                item(key = "speaker_role_picker_card") {
+                item(key = "speaker_role_picker_card", contentType = "speaker_picker") {
                     SpeakerRolePickerCard(
                         candidates = pendingSpeakerCandidates,
                         onSelectSelf = onAssignSelfSpeaker,
@@ -364,7 +364,7 @@ fun ReviewScreen(
             }
 
             if (rawSharedText != null) {
-                item(key = "shared_text_fallback_panel") {
+                item(key = "shared_text_fallback_panel", contentType = "shared_text_panel") {
                     if (showRawShareTextEditor) {
                         DegradedRawTextEditorCard(
                             isDegraded = shareParseConfidence == ShareParseConfidence.DEGRADED,
@@ -386,7 +386,7 @@ fun ReviewScreen(
             }
 
             if (filteredItems.isNotEmpty()) {
-                item(key = "filtered_capsule") {
+                item(key = "filtered_capsule", contentType = "filtered_capsule") {
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Surface(
                             onClick = { showFilteredDialog = true },
@@ -405,7 +405,7 @@ fun ReviewScreen(
             }
 
             if (turns.isEmpty()) {
-                item(key = "empty_turns") {
+                item(key = "empty_turns", contentType = "empty_state") {
                     PaperCard(containerColor = ZhiweiPalette.IvoryCard) {
                         Column(
                             modifier = Modifier
@@ -425,7 +425,17 @@ fun ReviewScreen(
                 }
             }
 
-            itemsIndexed(turns, key = { _, item -> item.id }) { index, turn ->
+            itemsIndexed(
+                items = turns,
+                key = { _, item -> item.id },
+                contentType = { _, item ->
+                    when {
+                        item.needsConfirmation || item.speaker == Speaker.UNKNOWN -> "pending_bubble"
+                        item.isImagePlaceholder -> "image_bubble"
+                        else -> "text_bubble"
+                    }
+                },
+            ) { index, turn ->
                 Column(modifier = Modifier.animateItem()) {
                     if (index > 0 && turn.imagePageIndex != turns[index - 1].imagePageIndex) {
                         Row(
@@ -468,7 +478,7 @@ fun ReviewScreen(
                 }
             }
 
-            item(key = "add_turn_btn") {
+            item(key = "add_turn_btn", contentType = "add_turn_btn") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
