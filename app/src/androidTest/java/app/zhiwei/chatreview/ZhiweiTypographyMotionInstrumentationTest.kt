@@ -5,23 +5,37 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.zhiwei.chatreview.core.model.DialogueTurn
 import app.zhiwei.chatreview.core.model.GateReason
 import app.zhiwei.chatreview.core.model.InferenceOutput
 import app.zhiwei.chatreview.core.model.Speaker
+import app.zhiwei.chatreview.core.model.StorageMode
 import app.zhiwei.chatreview.core.rules.ConclusionRuleEngine
+import app.zhiwei.chatreview.core.storage.UserSettings
+import app.zhiwei.chatreview.feature.contacts.ContactsScreen
 import app.zhiwei.chatreview.feature.home.ImportScreen
 import app.zhiwei.chatreview.feature.result.ResultScreen
 import app.zhiwei.chatreview.feature.review.ReviewScreen
+import app.zhiwei.chatreview.feature.settings.AppUpdateUiState
+import app.zhiwei.chatreview.feature.settings.SettingsScreen
 import app.zhiwei.chatreview.ui.components.LocalReduceMotion
+import app.zhiwei.chatreview.ui.components.ZhiweiBottomTab
 import app.zhiwei.chatreview.ui.components.ZhiweiPageTransitionContainer
+import app.zhiwei.chatreview.ui.components.ZhiweiTopLevelTabsHost
 import app.zhiwei.chatreview.ui.theme.ZhiweiTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -181,5 +195,131 @@ class ZhiweiTypographyMotionInstrumentationTest {
         composeRule.waitForIdle()
         assertTrue(composeRule.onAllNodesWithText("核对对话气泡").fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithText("纯本地 · 不上传").assertIsDisplayed()
+    }
+
+    @Test
+    fun verifyBottomTabDirectionalSlideAndSwipeOnDevice() {
+        composeRule.mainClock.autoAdvance = false
+        var selectedTab by mutableStateOf(ZhiweiBottomTab.INTERPRET)
+        var reduceMotion by mutableStateOf(false)
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+                ZhiweiTheme {
+                    ZhiweiTopLevelTabsHost(
+                        selectedTab = selectedTab,
+                        onSelectTab = { selectedTab = it },
+                    ) { tab ->
+                        when (tab) {
+                            ZhiweiBottomTab.INTERPRET -> ImportScreen(
+                                recentContacts = emptyList(),
+                                totalContactCount = 0,
+                                modelStatus = null,
+                                isOcrProcessing = false,
+                                errorBanner = null,
+                                onDismissError = {},
+                                onPickScreenshots = {},
+                                onSubmitPastedText = {},
+                                onOpenContacts = { selectedTab = ZhiweiBottomTab.CONTACTS },
+                                onOpenContactDetail = {},
+                                onOpenSettings = { selectedTab = ZhiweiBottomTab.MINE },
+                                onSelectBottomTab = { selectedTab = it },
+                                showBottomBar = false,
+                            )
+                            ZhiweiBottomTab.CONTACTS -> ContactsScreen(
+                                contacts = emptyList(),
+                                allRecords = emptyList(),
+                                storageMode = StorageMode.METRICS_ONLY,
+                                onBack = {},
+                                onOpenContactDetail = {},
+                                onOpenRecordDetail = {},
+                                onCreateContact = { _, _ -> },
+                                onSelectBottomTab = { selectedTab = it },
+                                showBottomBar = false,
+                            )
+                            ZhiweiBottomTab.MINE -> SettingsScreen(
+                                settings = UserSettings(),
+                                modelStatus = null,
+                                diagnosticOutput = null,
+                                isRunningDiagnostic = false,
+                                showUpdateDialog = false,
+                                updateState = AppUpdateUiState.Idle,
+                                onBack = {},
+                                onChangeArchivePromptMode = {},
+                                onChangeStorageMode = { _, _ -> },
+                                onRequestExportJson = {},
+                                onRequestExportCsv = {},
+                                onWipeAllData = {},
+                                onRunOnDeviceDiagnostics = {},
+                                onOpenRepoUrl = {},
+                                onCheckForUpdate = {},
+                                onRetryCheckForUpdate = {},
+                                onStartUpdateDownload = {},
+                                onCancelUpdateDownload = {},
+                                onInstallUpdateApk = {},
+                                onDismissUpdateDialog = {},
+                                onSelectBottomTab = { selectedTab = it },
+                                showBottomBar = false,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        fun onBottomTab(label: String) = composeRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab) and hasText(label),
+        )
+
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        val barTopStart = onBottomTab("解读").getUnclippedBoundsInRoot().top
+
+        // Tap 关系 (0 -> 1): enters from right, bottom bar stays stationary
+        onBottomTab("关系").performClick()
+        composeRule.mainClock.advanceTimeBy(80L)
+        composeRule.waitForIdle()
+        val contactsEarlyLeft = composeRule.onNodeWithText("按人看").getUnclippedBoundsInRoot().left
+        val barTopMid = onBottomTab("解读").getUnclippedBoundsInRoot().top
+        assertEquals(barTopStart.value, barTopMid.value, 0.5f)
+
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+        val contactsSettledLeft = composeRule.onNodeWithText("按人看").getUnclippedBoundsInRoot().left
+        assertTrue(
+            "Contacts must slide in from right (early=$contactsEarlyLeft, settled=$contactsSettledLeft)",
+            contactsEarlyLeft > contactsSettledLeft,
+        )
+
+        // Tap 解读 (1 -> 0): enters from left
+        onBottomTab("解读").performClick()
+        composeRule.mainClock.advanceTimeBy(80L)
+        composeRule.waitForIdle()
+        val interpretEarlyLeft = composeRule.onNodeWithText("纯本地 · 不上传").getUnclippedBoundsInRoot().left
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+        val interpretSettledLeft = composeRule.onNodeWithText("纯本地 · 不上传").getUnclippedBoundsInRoot().left
+        assertTrue(
+            "Interpret must slide in from left (early=$interpretEarlyLeft, settled=$interpretSettledLeft)",
+            interpretEarlyLeft < interpretSettledLeft,
+        )
+
+        // Swipe left gesture advances to CONTACTS
+        composeRule.onNodeWithText("纯本地 · 不上传").performTouchInput {
+            swipeLeft(startX = right * 0.9f, endX = left + 10f, durationMillis = 120L)
+        }
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+        assertEquals(ZhiweiBottomTab.CONTACTS, selectedTab)
+
+        // Reduce motion snaps immediately
+        composeRule.runOnUiThread {
+            reduceMotion = true
+            selectedTab = ZhiweiBottomTab.MINE
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("记录与隐私").assertIsDisplayed()
     }
 }

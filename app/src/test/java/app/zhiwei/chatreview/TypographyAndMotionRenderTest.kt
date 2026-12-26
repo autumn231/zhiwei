@@ -9,12 +9,19 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
 import app.zhiwei.chatreview.core.model.AnalysisRecord
 import app.zhiwei.chatreview.core.model.ContactProfile
@@ -39,9 +46,12 @@ import app.zhiwei.chatreview.feature.review.ReviewScreen
 import app.zhiwei.chatreview.feature.settings.AppUpdateUiState
 import app.zhiwei.chatreview.feature.settings.SettingsScreen
 import app.zhiwei.chatreview.ui.components.LocalReduceMotion
+import app.zhiwei.chatreview.ui.components.ZhiweiBottomTab
 import app.zhiwei.chatreview.ui.components.ZhiweiMotion
 import app.zhiwei.chatreview.ui.components.ZhiweiPageTransitionContainer
+import app.zhiwei.chatreview.ui.components.ZhiweiTopLevelTabsHost
 import app.zhiwei.chatreview.ui.components.zhiweiPageTransitionSpec
+import app.zhiwei.chatreview.ui.components.zhiweiTabTransitionSpec
 import app.zhiwei.chatreview.ui.theme.ZhiweiTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -512,5 +522,178 @@ class TypographyAndMotionRenderTest {
             0.5f,
         )
         captureFrame("trans_reduce_motion_snap.png")
+    }
+
+    @Test
+    fun bottomTabTransitionsAreDirectionAwareKeepBarStationaryAndSupportSwipe() {
+        // 1. Reduce Motion spec check for horizontal tab transition
+        val reducedTabSpec = zhiweiTabTransitionSpec(direction = 1, reduceMotion = true)
+        assertEquals(EnterTransition.None, reducedTabSpec.targetContentEnter)
+        assertEquals(ExitTransition.None, reducedTabSpec.initialContentExit)
+
+        // 2. Mount production ZhiweiTopLevelTabsHost with all 3 tabs
+        var selectedTab by mutableStateOf(ZhiweiBottomTab.INTERPRET)
+        var reduceMotion by mutableStateOf(false)
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+                ZhiweiTheme {
+                    ZhiweiTopLevelTabsHost(
+                        selectedTab = selectedTab,
+                        onSelectTab = { selectedTab = it },
+                    ) { tab ->
+                        when (tab) {
+                            ZhiweiBottomTab.INTERPRET -> ImportScreen(
+                                recentContacts = sampleSummaries,
+                                totalContactCount = sampleSummaries.size,
+                                modelStatus = readyModel,
+                                isOcrProcessing = false,
+                                errorBanner = null,
+                                onDismissError = {},
+                                onPickScreenshots = {},
+                                onSubmitPastedText = {},
+                                onOpenContacts = { selectedTab = ZhiweiBottomTab.CONTACTS },
+                                onOpenContactDetail = {},
+                                onOpenSettings = { selectedTab = ZhiweiBottomTab.MINE },
+                                onSelectBottomTab = { selectedTab = it },
+                                showBottomBar = false,
+                            )
+                            ZhiweiBottomTab.CONTACTS -> ContactsScreen(
+                                contacts = sampleSummaries,
+                                allRecords = sampleRecords,
+                                storageMode = StorageMode.METRICS_ONLY,
+                                onBack = {},
+                                onOpenContactDetail = {},
+                                onOpenRecordDetail = {},
+                                onCreateContact = { _, _ -> },
+                                onSelectBottomTab = { selectedTab = it },
+                                showBottomBar = false,
+                            )
+                            ZhiweiBottomTab.MINE -> SettingsScreen(
+                                settings = UserSettings(),
+                                modelStatus = readyModel,
+                                diagnosticOutput = null,
+                                isRunningDiagnostic = false,
+                                showUpdateDialog = false,
+                                updateState = AppUpdateUiState.Idle,
+                                onBack = {},
+                                onChangeArchivePromptMode = {},
+                                onChangeStorageMode = { _, _ -> },
+                                onRequestExportJson = {},
+                                onRequestExportCsv = {},
+                                onWipeAllData = {},
+                                onRunOnDeviceDiagnostics = {},
+                                onOpenRepoUrl = {},
+                                onCheckForUpdate = {},
+                                onRetryCheckForUpdate = {},
+                                onStartUpdateDownload = {},
+                                onCancelUpdateDownload = {},
+                                onInstallUpdateApk = {},
+                                onDismissUpdateDialog = {},
+                                onSelectBottomTab = { selectedTab = it },
+                                showBottomBar = false,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        fun onBottomTab(label: String) = composeRule.onNode(
+            SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab) and hasText(label),
+        )
+
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        val bottomBarTabTopStart = onBottomTab("解读").getUnclippedBoundsInRoot().top
+        captureFrame("nav_00_interpret_settled.png")
+
+        // Moving RIGHT: 解读(0) -> 关系(1)
+        onBottomTab("关系").performClick()
+        composeRule.mainClock.advanceTimeBy(80L)
+        composeRule.waitForIdle()
+        val contactsEarlyLeft = composeRule.onNodeWithText("按人看").getUnclippedBoundsInRoot().left
+        val bottomBarMidTop = onBottomTab("解读").getUnclippedBoundsInRoot().top
+        assertEquals(
+            "Persistent bottom bar must never shift vertically during tab transitions",
+            bottomBarTabTopStart.value,
+            bottomBarMidTop.value,
+            0.5f,
+        )
+        captureFrame("nav_01_to_contacts_mid.png")
+
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+        val contactsSettledLeft = composeRule.onNodeWithText("按人看").getUnclippedBoundsInRoot().left
+        assertTrue(
+            "Moving right (0->1) must slide Contacts in from the right (early=$contactsEarlyLeft, settled=$contactsSettledLeft)",
+            contactsEarlyLeft > contactsSettledLeft,
+        )
+        captureFrame("nav_01_contacts_settled.png")
+
+        // Moving RIGHT: 关系(1) -> 我的(2)
+        onBottomTab("我的").performClick()
+        composeRule.mainClock.advanceTimeBy(80L)
+        composeRule.waitForIdle()
+        val mineEarlyLeft = composeRule.onNodeWithText("记录与隐私").getUnclippedBoundsInRoot().left
+        captureFrame("nav_02_to_mine_mid.png")
+
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+        val mineSettledLeft = composeRule.onNodeWithText("记录与隐私").getUnclippedBoundsInRoot().left
+        assertTrue(
+            "Moving right (1->2) must slide Mine in from the right (early=$mineEarlyLeft, settled=$mineSettledLeft)",
+            mineEarlyLeft > mineSettledLeft,
+        )
+        captureFrame("nav_02_mine_settled.png")
+
+        // Moving LEFT: 我的(2) -> 关系(1)
+        onBottomTab("关系").performClick()
+        composeRule.mainClock.advanceTimeBy(80L)
+        composeRule.waitForIdle()
+        val contactsBackEarlyLeft = composeRule.onNodeWithText("按人看").getUnclippedBoundsInRoot().left
+        captureFrame("nav_03_to_contacts_left_mid.png")
+
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+        assertTrue(
+            "Moving left (2->1) must slide Contacts in from the left (early=$contactsBackEarlyLeft, settled=$contactsSettledLeft)",
+            contactsBackEarlyLeft < contactsSettledLeft,
+        )
+
+        // Return to 解读(0) then verify horizontal swipe gesture advances to 关系(1)
+        onBottomTab("解读").performClick()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+        assertEquals(ZhiweiBottomTab.INTERPRET, selectedTab)
+
+        composeRule.onNodeWithText("纯本地 · 不上传").performTouchInput {
+            swipeLeft(startX = right * 0.9f, endX = left + 10f, durationMillis = 120L)
+        }
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
+        assertEquals(
+            "Swiping left on Interpret page must advance bottom tab state to CONTACTS",
+            ZhiweiBottomTab.CONTACTS,
+            selectedTab,
+        )
+
+        // Reduce Motion: instant snap with zero horizontal travel
+        composeRule.runOnUiThread {
+            reduceMotion = true
+            selectedTab = ZhiweiBottomTab.MINE
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        val mineReducedLeft = composeRule.onNodeWithText("记录与隐私").getUnclippedBoundsInRoot().left
+        assertEquals(
+            "Under Reduce Motion, tab switch must snap immediately to final X position",
+            mineSettledLeft.value,
+            mineReducedLeft.value,
+            0.5f,
+        )
+        captureFrame("nav_reduce_motion_snap.png")
     }
 }

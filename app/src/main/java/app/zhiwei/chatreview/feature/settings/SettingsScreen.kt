@@ -110,6 +110,7 @@ fun SettingsScreen(
     totalRecordCount: Int = 0,
     onOpenContactsManagement: () -> Unit = {},
     onDeleteContactHistory: (contactId: String, removeContact: Boolean) -> Unit = { _, _ -> },
+    showBottomBar: Boolean = true,
 ) {
     var showArchiveModeDialog by remember { mutableStateOf(false) }
     var showStorageModeDialog by remember { mutableStateOf(false) }
@@ -141,10 +142,12 @@ fun SettingsScreen(
             )
         },
         bottomBar = {
-            ZhiweiBottomNavBar(
-                selectedTab = ZhiweiBottomTab.MINE,
-                onSelectTab = onSelectBottomTab,
-            )
+            if (showBottomBar) {
+                ZhiweiBottomNavBar(
+                    selectedTab = ZhiweiBottomTab.MINE,
+                    onSelectTab = onSelectBottomTab,
+                )
+            }
         },
     ) { innerPadding ->
         Column(

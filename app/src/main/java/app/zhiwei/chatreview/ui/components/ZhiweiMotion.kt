@@ -6,33 +6,59 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.zhiwei.chatreview.core.share.ResultShareGifRenderer
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Unified, restrained motion constants for Zhiwei:
  * - Result entrance shares exact duration and cubic-out curve with [ResultShareGifRenderer].
- * - Page transitions use calm fade + subtle upward glide, snapping cleanly under Reduce Motion.
+ * - Top-level bottom tab switches use direction-aware horizontal sliding with spring physics
+ *   and Material 3 Emphasized easing (~340ms), unified across tap and horizontal swipe.
+ * - Drill-down page transitions use calm fade + subtle upward glide, snapping cleanly under Reduce Motion.
  */
 object ZhiweiMotion {
     const val RESULT_BLOOM_DURATION_MS: Int = ResultShareGifRenderer.BLOOM_DURATION_MS
@@ -41,6 +67,42 @@ object ZhiweiMotion {
         ResultShareGifRenderer.easeOutProgress(fraction)
     }
 
+    // Material 3 Emphasized curves for fluid, weighted consumer motion
+    val EmphasizedDecelerate: Easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+    val EmphasizedAccelerate: Easing = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
+
+    // Top-level bottom tab horizontal transition (~340ms)
+    const val TAB_ENTER_SLIDE_MS: Int = 340
+    const val TAB_ENTER_FADE_MS: Int = 260
+    const val TAB_EXIT_SLIDE_MS: Int = 280
+    const val TAB_EXIT_FADE_MS: Int = 180
+    const val TAB_ENTER_SLIDE_FRACTION: Float = 0.28f
+    const val TAB_EXIT_SLIDE_FRACTION: Float = 0.22f
+
+    // Physical spring specs for pager snap, bottom indicator, and tactile icon micro-motion
+    const val TAB_PAGER_SPRING_DAMPING: Float = 0.90f
+    const val TAB_PAGER_SPRING_STIFFNESS: Float = 340f
+    const val TAB_INDICATOR_SPRING_DAMPING: Float = 0.84f
+    const val TAB_INDICATOR_SPRING_STIFFNESS: Float = 420f
+    const val TAB_ICON_SPRING_DAMPING: Float = 0.68f
+    const val TAB_ICON_SPRING_STIFFNESS: Float = 460f
+
+    fun tabPagerScrollSpec(): AnimationSpec<Float> = spring(
+        dampingRatio = TAB_PAGER_SPRING_DAMPING,
+        stiffness = TAB_PAGER_SPRING_STIFFNESS,
+    )
+
+    fun tabIndicatorSpring(): SpringSpec<Float> = spring(
+        dampingRatio = TAB_INDICATOR_SPRING_DAMPING,
+        stiffness = TAB_INDICATOR_SPRING_STIFFNESS,
+    )
+
+    fun tabIconSpring(): SpringSpec<Float> = spring(
+        dampingRatio = TAB_ICON_SPRING_DAMPING,
+        stiffness = TAB_ICON_SPRING_STIFFNESS,
+    )
+
+    // Drill-down page transitions
     const val PAGE_ENTER_FADE_MS: Int = 220
     const val PAGE_ENTER_SLIDE_MS: Int = 240
     const val PAGE_EXIT_FADE_MS: Int = 140
@@ -98,7 +160,60 @@ fun rememberResultEntranceState(
 }
 
 /**
- * Builds the restrained page transition spec used across all top-level destinations:
+ * Builds the direction-aware horizontal shared-axis transition for sibling bottom tabs:
+ * - [direction] > 0 (moving right, e.g. 解读 -> 关系 -> 我的): enters from right, exits to left.
+ * - [direction] < 0 (moving left, e.g. 我的 -> 关系 -> 解读): enters from left, exits to right.
+ * Under Reduce Motion, transitions snap immediately with zero horizontal displacement.
+ */
+fun zhiweiTabTransitionSpec(
+    direction: Int,
+    reduceMotion: Boolean,
+): ContentTransform {
+    if (reduceMotion || direction == 0) {
+        return ContentTransform(
+            targetContentEnter = EnterTransition.None,
+            initialContentExit = ExitTransition.None,
+            sizeTransform = SizeTransform(clip = false),
+        )
+    }
+    val sign = if (direction > 0) 1 else -1
+    val enter = slideInHorizontally(
+        animationSpec = tween(
+            durationMillis = ZhiweiMotion.TAB_ENTER_SLIDE_MS,
+            easing = ZhiweiMotion.EmphasizedDecelerate,
+        ),
+        initialOffsetX = { fullWidth ->
+            sign * (fullWidth * ZhiweiMotion.TAB_ENTER_SLIDE_FRACTION).roundToInt()
+        },
+    ) + fadeIn(
+        animationSpec = tween(
+            durationMillis = ZhiweiMotion.TAB_ENTER_FADE_MS,
+            easing = ZhiweiMotion.EmphasizedDecelerate,
+        ),
+    )
+    val exit = slideOutHorizontally(
+        animationSpec = tween(
+            durationMillis = ZhiweiMotion.TAB_EXIT_SLIDE_MS,
+            easing = ZhiweiMotion.EmphasizedAccelerate,
+        ),
+        targetOffsetX = { fullWidth ->
+            -sign * (fullWidth * ZhiweiMotion.TAB_EXIT_SLIDE_FRACTION).roundToInt()
+        },
+    ) + fadeOut(
+        animationSpec = tween(
+            durationMillis = ZhiweiMotion.TAB_EXIT_FADE_MS,
+            easing = FastOutLinearInEasing,
+        ),
+    )
+    return ContentTransform(
+        targetContentEnter = enter,
+        initialContentExit = exit,
+        sizeTransform = SizeTransform(clip = false),
+    )
+}
+
+/**
+ * Builds the restrained page transition spec used for drill-down destinations:
  * fade-in + subtle pixel-aligned upward glide, with shorter fade-out.
  * Under Reduce Motion, transitions snap immediately with zero vertical displacement.
  */
@@ -143,6 +258,7 @@ fun <T> ZhiweiPageTransitionContainer(
     targetState: T,
     modifier: Modifier = Modifier,
     contentKey: (targetState: T) -> Any? = { it },
+    tabIndexOf: ((T) -> Int?)? = null,
     label: String = "zhiweiPageTransition",
     content: @Composable (targetState: T) -> Unit,
 ) {
@@ -168,14 +284,140 @@ fun <T> ZhiweiPageTransitionContainer(
             .fillMaxSize()
             .background(ZhiweiPalette.PaperSurface),
         transitionSpec = {
-            zhiweiPageTransitionSpec(
-                reduceMotion = reduceMotion,
-                slideOffsetPx = slideOffsetPx,
-            )
+            val fromIdx = tabIndexOf?.invoke(initialState)
+            val toIdx = tabIndexOf?.invoke(targetState)
+            if (fromIdx != null && toIdx != null && fromIdx != toIdx) {
+                zhiweiTabTransitionSpec(
+                    direction = if (toIdx > fromIdx) 1 else -1,
+                    reduceMotion = reduceMotion,
+                )
+            } else {
+                zhiweiPageTransitionSpec(
+                    reduceMotion = reduceMotion,
+                    slideOffsetPx = slideOffsetPx,
+                )
+            }
         },
         contentKey = contentKey,
         label = label,
     ) { state ->
         content(state)
+    }
+}
+
+/**
+ * Persistent top-level 3-tab host combining a single stationary [ZhiweiBottomNavBar] with a
+ * direction-aware [HorizontalPager].
+ *
+ * - Swiping left/right drags pages 1:1 with finger and drives the bottom indicator continuously.
+ * - Tapping a bottom tab animates the pager with the exact same spring physics as a swipe fling.
+ * - Under Reduce Motion, tab switches snap immediately and page scale/alpha effects are disabled.
+ */
+@Composable
+fun ZhiweiTopLevelTabsHost(
+    selectedTab: ZhiweiBottomTab,
+    onSelectTab: (ZhiweiBottomTab) -> Unit,
+    modifier: Modifier = Modifier,
+    pageContent: @Composable (ZhiweiBottomTab) -> Unit,
+) {
+    val reduceMotion = rememberReduceMotion()
+    val tabs = ZhiweiBottomTab.entries
+    val targetIndex = selectedTab.ordinal
+    val pagerState = rememberPagerState(
+        initialPage = targetIndex,
+        pageCount = { tabs.size },
+    )
+    var programmaticTarget by remember { mutableStateOf<Int?>(null) }
+    val latestSelectedTab by rememberUpdatedState(selectedTab)
+    val latestOnSelectTab by rememberUpdatedState(onSelectTab)
+
+    LaunchedEffect(targetIndex, reduceMotion) {
+        if (pagerState.currentPage != targetIndex || pagerState.currentPageOffsetFraction != 0f) {
+            programmaticTarget = targetIndex
+            try {
+                if (reduceMotion) {
+                    pagerState.scrollToPage(targetIndex)
+                } else {
+                    pagerState.animateScrollToPage(
+                        page = targetIndex,
+                        animationSpec = ZhiweiMotion.tabPagerScrollSpec(),
+                    )
+                }
+            } finally {
+                programmaticTarget = null
+            }
+        }
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+            .filter { (_, inProgress) -> !inProgress }
+            .distinctUntilChanged()
+            .collect { (settled, _) ->
+                if (programmaticTarget == null && settled != latestSelectedTab.ordinal) {
+                    latestOnSelectTab(tabs[settled])
+                }
+            }
+    }
+
+    val continuousIndicatorPos = if (reduceMotion) {
+        targetIndex.toFloat()
+    } else {
+        (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+            .coerceIn(0f, tabs.lastIndex.toFloat())
+    }
+
+    val flingBehavior = PagerDefaults.flingBehavior(
+        state = pagerState,
+        snapPositionalThreshold = 0.35f,
+        snapAnimationSpec = if (reduceMotion) {
+            spring(stiffness = Spring.StiffnessHigh)
+        } else {
+            ZhiweiMotion.tabPagerScrollSpec()
+        },
+    )
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = ZhiweiPalette.PaperSurface,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = {
+            ZhiweiBottomNavBar(
+                selectedTab = selectedTab,
+                onSelectTab = onSelectTab,
+                indicatorPosition = continuousIndicatorPos,
+            )
+        },
+    ) { innerPadding ->
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
+            flingBehavior = flingBehavior,
+            userScrollEnabled = !reduceMotion,
+            key = { page -> tabs[page].name },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
+        ) { page ->
+            val pageTab = tabs[page]
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (!reduceMotion) {
+                            val offset = abs(
+                                (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction,
+                            ).coerceIn(0f, 1f)
+                            alpha = 1f - 0.16f * offset
+                            val scale = 1f - 0.022f * offset
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                    },
+            ) {
+                pageContent(pageTab)
+            }
+        }
     }
 }

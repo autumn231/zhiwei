@@ -93,6 +93,7 @@ fun ContactsScreen(
     },
     onDeleteContact: (contactId: String, removeContact: Boolean) -> Unit = { _, _ -> },
     onDeleteRecord: (String) -> Unit = {},
+    showBottomBar: Boolean = true,
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0=按人看, 1=全部记录
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -218,10 +219,12 @@ fun ContactsScreen(
             }
         },
         bottomBar = {
-            ZhiweiBottomNavBar(
-                selectedTab = ZhiweiBottomTab.CONTACTS,
-                onSelectTab = onSelectBottomTab,
-            )
+            if (showBottomBar) {
+                ZhiweiBottomNavBar(
+                    selectedTab = ZhiweiBottomTab.CONTACTS,
+                    onSelectTab = onSelectBottomTab,
+                )
+            }
         },
     ) { innerPadding ->
         LazyColumn(

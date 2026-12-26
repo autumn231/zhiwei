@@ -90,6 +90,7 @@ fun ImportScreen(
             ZhiweiBottomTab.MINE -> onOpenSettings()
         }
     },
+    showBottomBar: Boolean = true,
 ) {
     var showPasteDialog by rememberSaveable { mutableStateOf(false) }
     var pasteDraft by rememberSaveable { mutableStateOf("") }
@@ -99,10 +100,12 @@ fun ImportScreen(
         containerColor = ZhiweiPalette.PaperSurface,
         contentWindowInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout),
         bottomBar = {
-            ZhiweiBottomNavBar(
-                selectedTab = ZhiweiBottomTab.INTERPRET,
-                onSelectTab = onSelectBottomTab,
-            )
+            if (showBottomBar) {
+                ZhiweiBottomNavBar(
+                    selectedTab = ZhiweiBottomTab.INTERPRET,
+                    onSelectTab = onSelectBottomTab,
+                )
+            }
         },
     ) { innerPadding ->
         Column(

@@ -47,6 +47,7 @@ import app.zhiwei.chatreview.feature.settings.SettingsScreen
 import app.zhiwei.chatreview.feature.settings.UpdateLinks
 import app.zhiwei.chatreview.ui.components.ZhiweiBottomTab
 import app.zhiwei.chatreview.ui.components.ZhiweiPageTransitionContainer
+import app.zhiwei.chatreview.ui.components.ZhiweiTopLevelTabsHost
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
 import app.zhiwei.chatreview.ui.theme.ZhiweiTheme
 import kotlinx.coroutines.Dispatchers
@@ -342,6 +343,7 @@ private fun ZhiweiAppHost(
     // Keep last non-null result/contact snapshot so exit fade-out never flickers blank when state resets
     var lastRenderedResult by remember { mutableStateOf<Pair<InferenceOutput, ReviewConclusion>?>(null) }
     var lastRenderedContact by remember { mutableStateOf<ContactProfile?>(null) }
+    var lastTopLevelTab by remember { mutableStateOf(ZhiweiBottomTab.INTERPRET) }
     LaunchedEffect(uiState.inferenceOutput, uiState.conclusion) {
         val o = uiState.inferenceOutput
         val c = uiState.conclusion
@@ -351,6 +353,9 @@ private fun ZhiweiAppHost(
     }
     LaunchedEffect(uiState.activeContact) {
         uiState.activeContact?.let { lastRenderedContact = it }
+    }
+    LaunchedEffect(uiState.currentDestination) {
+        uiState.currentDestination.toBottomTabOrNull()?.let { lastTopLevelTab = it }
     }
 
     BackHandler(enabled = uiState.backStack.size > 1) {
@@ -367,25 +372,106 @@ private fun ZhiweiAppHost(
 
     ZhiweiPageTransitionContainer(
         targetState = uiState.currentDestination,
+        contentKey = { dest -> if (dest.toBottomTabOrNull() != null) "top_level_tabs" else dest },
+        tabIndexOf = { dest -> dest.toBottomTabOrNull()?.ordinal },
         label = "zhiweiDestinationTransition",
     ) { dest ->
-        when (dest) {
-            ZhiweiDestination.Home -> {
-                ImportScreen(
-                    recentContacts = uiState.contacts.take(3),
-                    totalContactCount = uiState.contacts.size,
-                    modelStatus = uiState.modelStatus,
-                    isOcrProcessing = uiState.isOcrProcessing,
-                    errorBanner = uiState.errorBanner,
-                    onDismissError = viewModel::dismissError,
-                    onPickScreenshots = onPickScreenshots,
-                    onSubmitPastedText = viewModel::importPastedText,
-                    onOpenContacts = { viewModel.selectBottomTab(ZhiweiDestination.Contacts) },
-                    onOpenContactDetail = { cid -> viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) },
-                    onOpenSettings = { viewModel.selectBottomTab(ZhiweiDestination.Settings) },
-                    onSelectBottomTab = onSelectBottomTab,
-                )
+        if (dest.toBottomTabOrNull() != null) {
+            val activeTab = uiState.currentDestination.toBottomTabOrNull() ?: lastTopLevelTab
+            ZhiweiTopLevelTabsHost(
+                selectedTab = activeTab,
+                onSelectTab = onSelectBottomTab,
+            ) { tab ->
+                when (tab) {
+                    ZhiweiBottomTab.INTERPRET -> {
+                        ImportScreen(
+                            recentContacts = uiState.contacts.take(3),
+                            totalContactCount = uiState.contacts.size,
+                            modelStatus = uiState.modelStatus,
+                            isOcrProcessing = uiState.isOcrProcessing,
+                            errorBanner = uiState.errorBanner,
+                            onDismissError = viewModel::dismissError,
+                            onPickScreenshots = onPickScreenshots,
+                            onSubmitPastedText = viewModel::importPastedText,
+                            onOpenContacts = { viewModel.selectBottomTab(ZhiweiDestination.Contacts) },
+                            onOpenContactDetail = { cid -> viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) },
+                            onOpenSettings = { viewModel.selectBottomTab(ZhiweiDestination.Settings) },
+                            onSelectBottomTab = onSelectBottomTab,
+                            showBottomBar = false,
+                        )
+                    }
+
+                    ZhiweiBottomTab.CONTACTS -> {
+                        ContactsScreen(
+                            contacts = uiState.contacts,
+                            allRecords = uiState.allRecords,
+                            storageMode = uiState.settings.storageMode,
+                            onBack = { viewModel.navigateBack() },
+                            onOpenContactDetail = { cid -> viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) },
+                            onOpenRecordDetail = { rec -> viewModel.navigateTo(ZhiweiDestination.HistoryRecordDetail(rec)) },
+                            onCreateContact = viewModel::createContactOnly,
+                            proDataMode = uiState.settings.proDataMode,
+                            onSelectBottomTab = onSelectBottomTab,
+                            onDeleteContact = { cid, removeContact ->
+                                if (removeContact) {
+                                    viewModel.deleteContact(cid, navigateBackIfActive = false)
+                                } else {
+                                    viewModel.deleteContactRecordsOnly(cid)
+                                }
+                            },
+                            onDeleteRecord = { rid -> viewModel.deleteRecord(rid) },
+                            showBottomBar = false,
+                        )
+                    }
+
+                    ZhiweiBottomTab.MINE -> {
+                        SettingsScreen(
+                            settings = uiState.settings,
+                            modelStatus = uiState.modelStatus,
+                            diagnosticOutput = uiState.diagnosticOutput,
+                            isRunningDiagnostic = uiState.isRunningDiagnostic,
+                            showUpdateDialog = uiState.showUpdateDialog,
+                            updateState = uiState.updateState,
+                            onBack = { viewModel.navigateBack() },
+                            onChangeArchivePromptMode = viewModel::setArchivePromptMode,
+                            onChangeStorageMode = viewModel::setStorageMode,
+                            onRequestExportJson = { inc -> onRequestExport(false, inc) },
+                            onRequestExportCsv = { inc -> onRequestExport(true, inc) },
+                            onWipeAllData = viewModel::wipeAllData,
+                            onRunOnDeviceDiagnostics = viewModel::runOnDeviceDiagnostics,
+                            onOpenRepoUrl = { onOpenExternalUrl(UpdateLinks.REPO_URL) },
+                            onCheckForUpdate = viewModel::openUpdateDialogAndCheck,
+                            onRetryCheckForUpdate = viewModel::checkForUpdates,
+                            onStartUpdateDownload = viewModel::startUpdateDownload,
+                            onCancelUpdateDownload = viewModel::cancelUpdateDownload,
+                            onInstallUpdateApk = viewModel::requestInstallReadyApk,
+                            onDismissUpdateDialog = viewModel::dismissUpdateDialog,
+                            onSetProDataMode = viewModel::setProDataMode,
+                            onSelectBottomTab = onSelectBottomTab,
+                            aiDraftConfig = uiState.aiDraftConfig,
+                            onSetAiDraftEnabled = viewModel::setAiDraftEnabled,
+                            onSaveAiDraftConfig = viewModel::saveAiDraftProviderConfig,
+                            onClearAiDraftApiKey = viewModel::clearAiDraftApiKey,
+                            contacts = uiState.contacts,
+                            totalRecordCount = uiState.allRecords.size,
+                            onOpenContactsManagement = { viewModel.selectBottomTab(ZhiweiDestination.Contacts) },
+                            onDeleteContactHistory = { cid, removeContact ->
+                                if (removeContact) {
+                                    viewModel.deleteContact(cid, navigateBackIfActive = false)
+                                } else {
+                                    viewModel.deleteContactRecordsOnly(cid)
+                                }
+                            },
+                            showBottomBar = false,
+                        )
+                    }
+                }
             }
+        } else when (dest) {
+            ZhiweiDestination.Home,
+            ZhiweiDestination.Contacts,
+            ZhiweiDestination.Settings,
+            -> Unit
 
             ZhiweiDestination.Review -> {
                 ReviewScreen(
@@ -462,28 +548,6 @@ private fun ZhiweiAppHost(
                 }
             }
 
-            ZhiweiDestination.Contacts -> {
-                ContactsScreen(
-                    contacts = uiState.contacts,
-                    allRecords = uiState.allRecords,
-                    storageMode = uiState.settings.storageMode,
-                    onBack = { viewModel.navigateBack() },
-                    onOpenContactDetail = { cid -> viewModel.navigateTo(ZhiweiDestination.ContactDetail(cid)) },
-                    onOpenRecordDetail = { rec -> viewModel.navigateTo(ZhiweiDestination.HistoryRecordDetail(rec)) },
-                    onCreateContact = viewModel::createContactOnly,
-                    proDataMode = uiState.settings.proDataMode,
-                    onSelectBottomTab = onSelectBottomTab,
-                    onDeleteContact = { cid, removeContact ->
-                        if (removeContact) {
-                            viewModel.deleteContact(cid, navigateBackIfActive = false)
-                        } else {
-                            viewModel.deleteContactRecordsOnly(cid)
-                        }
-                    },
-                    onDeleteRecord = { rid -> viewModel.deleteRecord(rid) },
-                )
-            }
-
             is ZhiweiDestination.ContactDetail -> {
                 val contact = uiState.activeContact
                     ?: uiState.contacts.firstOrNull { it.contact.id == dest.contactId }?.contact
@@ -554,47 +618,6 @@ private fun ZhiweiAppHost(
                     onDeleteHistoryRecord = { viewModel.deleteRecord(dest.record.id, dest.record.contactId) },
                 )
             }
-
-            ZhiweiDestination.Settings -> {
-                SettingsScreen(
-                    settings = uiState.settings,
-                    modelStatus = uiState.modelStatus,
-                    diagnosticOutput = uiState.diagnosticOutput,
-                    isRunningDiagnostic = uiState.isRunningDiagnostic,
-                    showUpdateDialog = uiState.showUpdateDialog,
-                    updateState = uiState.updateState,
-                    onBack = { viewModel.navigateBack() },
-                    onChangeArchivePromptMode = viewModel::setArchivePromptMode,
-                    onChangeStorageMode = viewModel::setStorageMode,
-                    onRequestExportJson = { inc -> onRequestExport(false, inc) },
-                    onRequestExportCsv = { inc -> onRequestExport(true, inc) },
-                    onWipeAllData = viewModel::wipeAllData,
-                    onRunOnDeviceDiagnostics = viewModel::runOnDeviceDiagnostics,
-                    onOpenRepoUrl = { onOpenExternalUrl(UpdateLinks.REPO_URL) },
-                    onCheckForUpdate = viewModel::openUpdateDialogAndCheck,
-                    onRetryCheckForUpdate = viewModel::checkForUpdates,
-                    onStartUpdateDownload = viewModel::startUpdateDownload,
-                    onCancelUpdateDownload = viewModel::cancelUpdateDownload,
-                    onInstallUpdateApk = viewModel::requestInstallReadyApk,
-                    onDismissUpdateDialog = viewModel::dismissUpdateDialog,
-                    onSetProDataMode = viewModel::setProDataMode,
-                    onSelectBottomTab = onSelectBottomTab,
-                    aiDraftConfig = uiState.aiDraftConfig,
-                    onSetAiDraftEnabled = viewModel::setAiDraftEnabled,
-                    onSaveAiDraftConfig = viewModel::saveAiDraftProviderConfig,
-                    onClearAiDraftApiKey = viewModel::clearAiDraftApiKey,
-                    contacts = uiState.contacts,
-                    totalRecordCount = uiState.allRecords.size,
-                    onOpenContactsManagement = { viewModel.selectBottomTab(ZhiweiDestination.Contacts) },
-                    onDeleteContactHistory = { cid, removeContact ->
-                        if (removeContact) {
-                            viewModel.deleteContact(cid, navigateBackIfActive = false)
-                        } else {
-                            viewModel.deleteContactRecordsOnly(cid)
-                        }
-                    },
-                )
-            }
         }
     }
 
@@ -650,4 +673,11 @@ private fun ZhiweiAppHost(
             },
         )
     }
+}
+
+private fun ZhiweiDestination.toBottomTabOrNull(): ZhiweiBottomTab? = when (this) {
+    ZhiweiDestination.Home -> ZhiweiBottomTab.INTERPRET
+    ZhiweiDestination.Contacts -> ZhiweiBottomTab.CONTACTS
+    ZhiweiDestination.Settings -> ZhiweiBottomTab.MINE
+    else -> null
 }

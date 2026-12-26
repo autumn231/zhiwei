@@ -1,11 +1,15 @@
 package app.zhiwei.chatreview.ui.components
 
 import android.animation.ValueAnimator
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,10 +42,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -50,7 +56,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -64,7 +73,10 @@ import androidx.compose.ui.unit.sp
 import app.zhiwei.chatreview.core.model.ToneCategory
 import app.zhiwei.chatreview.ui.theme.ZhiweiPalette
 import app.zhiwei.chatreview.ui.theme.ZhiweiSerifFont
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Optional override for system reduced-motion detection (primarily for deterministic UI tests
@@ -114,7 +126,18 @@ fun ZhiweiBottomNavBar(
     selectedTab: ZhiweiBottomTab,
     onSelectTab: (ZhiweiBottomTab) -> Unit,
     modifier: Modifier = Modifier,
+    indicatorPosition: Float? = null,
 ) {
+    val reduceMotion = rememberReduceMotion()
+    val tabs = ZhiweiBottomTab.entries
+    val animatedFallbackPos by animateFloatAsState(
+        targetValue = selectedTab.ordinal.toFloat(),
+        animationSpec = if (reduceMotion) snap() else ZhiweiMotion.tabIndicatorSpring(),
+        label = "bottomNavIndicatorPos",
+    )
+    val effectivePos = (indicatorPosition ?: animatedFallbackPos)
+        .coerceIn(0f, tabs.lastIndex.toFloat())
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = ZhiweiPalette.IvoryCard,
@@ -125,36 +148,98 @@ fun ZhiweiBottomNavBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .drawBehind {
+                        val tabCount = tabs.size
+                        if (tabCount <= 0) return@drawBehind
+                        val slotWidth = size.width / tabCount
+                        val centerX = slotWidth * (effectivePos + 0.5f)
+                        val frac = abs(effectivePos - effectivePos.roundToInt())
+                        val stretch = if (reduceMotion) 0f else sin(frac * PI).toFloat() * 0.22f
+                        val basePillW = (slotWidth * 0.54f).coerceIn(48.dp.toPx(), 68.dp.toPx())
+                        val pillW = basePillW * (1f + stretch)
+                        val pillH = 30.dp.toPx()
+                        val pillTop = 4.dp.toPx()
+                        drawRoundRect(
+                            color = ZhiweiPalette.CeladonContainer.copy(alpha = 0.78f),
+                            topLeft = Offset(centerX - pillW / 2f, pillTop),
+                            size = Size(pillW, pillH),
+                            cornerRadius = CornerRadius(pillH / 2f),
+                        )
+                    },
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ZhiweiBottomTab.entries.forEach { tab ->
+                tabs.forEachIndexed { index, tab ->
                     val isSelected = tab == selectedTab
-                    val tint = if (isSelected) ZhiweiPalette.SagePrimary else ZhiweiPalette.StoneMuted
+                    val continuousSelection = (1f - abs(effectivePos - index)).coerceIn(0f, 1f)
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val isPressed by interactionSource.collectIsPressedAsState()
+
+                    val pressScale by animateFloatAsState(
+                        targetValue = if (isPressed && !reduceMotion) 0.92f else 1f,
+                        animationSpec = if (reduceMotion) snap() else ZhiweiMotion.tabIconSpring(),
+                        label = "tabPressScale_${tab.name}",
+                    )
+                    val selectedScale by animateFloatAsState(
+                        targetValue = if (isSelected && !reduceMotion) 1.07f else 1f,
+                        animationSpec = if (reduceMotion) snap() else ZhiweiMotion.tabIconSpring(),
+                        label = "tabSelectedScale_${tab.name}",
+                    )
+                    val iconLiftDp by animateFloatAsState(
+                        targetValue = if (isSelected && !reduceMotion) -1.2f else 0f,
+                        animationSpec = if (reduceMotion) snap() else ZhiweiMotion.tabIconSpring(),
+                        label = "tabIconLift_${tab.name}",
+                    )
+
+                    val tint = lerp(ZhiweiPalette.StoneMuted, ZhiweiPalette.SagePrimary, continuousSelection)
+
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 52.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .semantics {
                                 selected = isSelected
                                 role = Role.Tab
                             }
-                            .clickable { onSelectTab(tab) }
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                onClick = { onSelectTab(tab) },
+                            )
                             .padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        BottomTabIcon(tab = tab, tint = tint, selected = isSelected)
-                        Spacer(Modifier.height(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .height(26.dp)
+                                .graphicsLayer {
+                                    val combinedScale = pressScale * selectedScale
+                                    scaleX = combinedScale
+                                    scaleY = combinedScale
+                                    translationY = iconLiftDp.dp.toPx()
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            BottomTabIcon(
+                                tab = tab,
+                                tint = tint,
+                                selectionProgress = continuousSelection,
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             text = tab.label,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                fontWeight = if (continuousSelection >= 0.5f) FontWeight.SemiBold else FontWeight.Normal,
                             ),
                             color = tint,
                             maxLines = 1,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = 0.80f + 0.20f * continuousSelection
+                            },
                         )
                     }
                 }
@@ -167,9 +252,11 @@ fun ZhiweiBottomNavBar(
 private fun BottomTabIcon(
     tab: ZhiweiBottomTab,
     tint: Color,
-    selected: Boolean,
+    selectionProgress: Float,
 ) {
-    val strokeW = if (selected) 2.0f else 1.6f
+    val clamped = selectionProgress.coerceIn(0f, 1f)
+    val strokeW = 1.6f + 0.45f * clamped
+    val fillTint = tint.copy(alpha = 0.14f * clamped)
     Canvas(modifier = Modifier.size(22.dp)) {
         val w = size.width
         val h = size.height
@@ -186,9 +273,16 @@ private fun BottomTabIcon(
                     lineTo(w * 0.16f, h * 0.68f)
                     close()
                 }
+                if (clamped > 0.02f) {
+                    drawPath(bubble, color = fillTint, style = Fill)
+                }
                 drawPath(bubble, color = tint, style = stroke)
             }
             ZhiweiBottomTab.CONTACTS -> {
+                if (clamped > 0.02f) {
+                    drawCircle(color = fillTint, radius = w * 0.14f, center = Offset(w * 0.36f, h * 0.34f))
+                    drawCircle(color = fillTint, radius = w * 0.12f, center = Offset(w * 0.68f, h * 0.38f))
+                }
                 drawCircle(color = tint, radius = w * 0.14f, center = Offset(w * 0.36f, h * 0.34f), style = stroke)
                 val arc1 = Path().apply {
                     moveTo(w * 0.12f, h * 0.80f)
@@ -203,6 +297,9 @@ private fun BottomTabIcon(
                 drawPath(arc2, color = tint, style = stroke)
             }
             ZhiweiBottomTab.MINE -> {
+                if (clamped > 0.02f) {
+                    drawCircle(color = fillTint, radius = w * 0.16f, center = Offset(w * 0.50f, h * 0.32f))
+                }
                 drawCircle(color = tint, radius = w * 0.16f, center = Offset(w * 0.50f, h * 0.32f), style = stroke)
                 val body = Path().apply {
                     moveTo(w * 0.18f, h * 0.82f)
